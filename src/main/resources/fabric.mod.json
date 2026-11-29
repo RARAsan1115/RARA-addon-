@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "rarasan1115",
+  "version": "${version}",
+  "name": "RARAsan1115",
+  "description": "Suite of utilities for griefing, developed with 2b2t in mind.",
+  "authors": [
+    "RARAsan1115",
+    "Dexi",
+    "Flagships"
+  ],
+  "contact": {
+    "sources": "https://github.com/RARAsan1115/PvP-utility-"
+  },
+  "icon": "assets/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "meteor": [
+      "com.griefkit.GriefKit"
+    ]
+  },
+  "mixins": [
+    "griefkit.mixins.json"
+  ],
+  "custom": {
+    "meteor-client:color": "0, 170, 255"
+  },
+  "depends": {
+    "java": ">=21",
+    "minecraft": ">=1.21.1",
+    "meteor-client": "*"
+  }
+}

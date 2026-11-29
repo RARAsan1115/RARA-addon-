@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "package": "com.griefkit.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "ClientWorldAccessor",
+    "ClientPlayerInteractionManagerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
