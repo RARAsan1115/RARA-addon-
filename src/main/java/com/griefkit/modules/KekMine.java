@@ -83,7 +83,15 @@ public class KekMine extends Module {
     private final Setting<Boolean> silentSwap = sgGeneral.add(
         new BoolSetting.Builder()
             .name("silent-swap")
-            .description("Breaks the block without holding the pickaxe")
+            .description("Spoofs the server-side tool slot for mining without changing your visible held item.")
+            .defaultValue(false)
+            .build()
+    );
+
+    private final Setting<Boolean> visibleSwap = sgGeneral.add(
+        new BoolSetting.Builder()
+            .name("visible-swap")
+            .description("Temporarily selects the best tool for the break packet, then restores your previous slot.")
             .defaultValue(false)
             .build()
     );
@@ -91,7 +99,7 @@ public class KekMine extends Module {
     public final Setting<Integer> holdTicks = sgGeneral.add(
         new IntSetting.Builder()
             .name("hold-ticks")
-            .description("Ticks to keep the tool selected after a silent break before restoring. Prevents wrong-tool drops when sequenced block packets and slot packets race (0 = restore immediately)")
+            .description("Ticks to keep the server-side tool selected after the break is sent before restoring (0 = restore immediately).")
             .defaultValue(3)
             .min(0)
             .max(10)
@@ -195,6 +203,9 @@ public class KekMine extends Module {
     public final Deque<BlockPos> queue = new ArrayDeque<>();
     private int holdRestoreSlot = -1;
     private int holdRestoreTick = -1;
+    private int visibleRestoreSlot = -1;
+    private int visibleToolSlot = -1;
+    private long visibleRestoreAt = 0L;
     /** Last hotbar slot we told the SERVER to select; only meaningful while a silent hold is active. */
     private int serverSlot = -1;
     private int tickCounter = 0;
@@ -248,6 +259,7 @@ public class KekMine extends Module {
         public int finishedAtTick = -1; // tick finishBlock first ran on this ctx; drives the clear timeout
         public final boolean isPrimary;
         public final boolean silent;    // remembers whether THIS break should silent-swap
+        public final boolean visibleSwap;
         public boolean initialOffsetSent = false;
         public boolean burstSent = false;
         public ItemStack miningTool;
@@ -261,6 +273,10 @@ public class KekMine extends Module {
         }
 
         public MineContext(BlockPos pos, BlockState state, boolean isPrimary, boolean silent) {
+            this(pos, state, isPrimary, silent, false);
+        }
+
+        public MineContext(BlockPos pos, BlockState state, boolean isPrimary, boolean silent, boolean visibleSwap) {
             // Seeded with the previous tick too: that is the state the server will still be judging by.
             this.worstEnvFactor = Math.min(environmentFactor(), lastTickEnvFactor);
             this.pos = pos.toImmutable();
@@ -268,6 +284,7 @@ public class KekMine extends Module {
             this.blockHardness = state.getHardness(client.world, pos);
             this.isPrimary = isPrimary;
             this.silent = silent;
+            this.visibleSwap = visibleSwap;
             this.startTime = System.currentTimeMillis();
             this.miningTool = bestUsableTool(state);
             recomputeInsta();
@@ -287,7 +304,7 @@ public class KekMine extends Module {
          * because the server finishes it on its own timer.
          */
         public MineContext toSecondary() {
-            MineContext s = new MineContext(pos, state, false, silent);
+            MineContext s = new MineContext(pos, state, false, silent, visibleSwap);
             // startTime is deliberately NOT carried over: the server restarts a parked block's progress from
             // zero at the moment of the park, so it needs a FULL break duration from here. Debug traces put the
             // confirmation at exactly park + 41 ticks + round trip in both runs, regardless of how long the
@@ -586,7 +603,7 @@ public class KekMine extends Module {
         }
 
         int realSlot = holdRestoreSlot >= 0 ? holdRestoreSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
-        int bestSlot = getBestToolSlotInHotbar(ctx.state);
+        int bestSlot = getBestToolSlotInHotbar(ctx.state, true);
         if (bestSlot == selected) return; // nothing better to hold
 
         sendSlotPacket(bestSlot);
@@ -600,7 +617,8 @@ public class KekMine extends Module {
 
         if (notInRange(pos)) return;
         if (isMining(pos)) return;
-        handleBlockClick(pos, mc.world.getBlockState(pos), canSilentSwap());
+        boolean visible = visibleSwap.get();
+        handleBlockClick(pos, mc.world.getBlockState(pos), canSilentSwap() && !visible, visible);
     }
 
     public boolean isMining(BlockPos pos) {
@@ -688,11 +706,17 @@ public class KekMine extends Module {
 
     public static void instantKekBlock(BlockPos pos) {
         if (pos == null || mc.player == null) return;
-        instantKekBlock(pos, kekStance.closestVisibleFace(pos), kekStance.canSilentSwap());
+        instantKekBlock(pos, kekStance.closestVisibleFace(pos),
+            kekStance.canSilentSwap() && !kekStance.visibleSwap.get(), kekStance.visibleSwap.get());
     }
 
     public static void instantKekBlock(BlockPos pos, Direction dir, boolean silent) {
-        if (pos != null) kekStance.vanillaInstaBreak(pos, dir, silent);
+        boolean visible = kekStance.visibleSwap.get();
+        instantKekBlock(pos, dir, silent && !visible, visible);
+    }
+
+    public static void instantKekBlock(BlockPos pos, Direction dir, boolean silent, boolean visible) {
+        if (pos != null) kekStance.vanillaInstaBreak(pos, dir, silent && !visible, visible);
     }
 
     /**
@@ -703,7 +727,7 @@ public class KekMine extends Module {
      * it works whether it's driven by the mixin, the module tick, or (later) the nuker, without routing back
      * through the vanilla input methods (which our own mixin cancels).
      */
-    private void vanillaInstaBreak(BlockPos pos, Direction dir, boolean silent) {
+    private void vanillaInstaBreak(BlockPos pos, Direction dir, boolean silent, boolean visible) {
         if (mc.world == null || mc.player == null || mc.interactionManager == null) return;
         if (isMining(pos)) return;
         BlockState state = mc.world.getBlockState(pos);
@@ -711,15 +735,18 @@ public class KekMine extends Module {
 
         // Non-silent: vanilla breaks with the held item, so make sure a harvesting tool is actually in hand.
         // If not, swap this tick and let the next attack break it (don't drop the block).
-        if (!silent && !holdingBestTool(state)) {
+        if (!silent && !visible && !holdingBestTool(state)) {
             swapToBestTool(pos);
             if (!queue.contains(pos)) queue.addFirst(pos);
             return;
         }
 
+        if (visible) beginVisibleSwap(pos);
+
         // Silent: select the best tool server-side for the break instant, then restore afterwards.
-        int prevSlot = holdRestoreSlot >= 0 ? holdRestoreSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
-        int bestSlot = silent ? getBestToolSlotInHotbar(state) : prevSlot;
+        int restoreSlot = holdRestoreSlot >= 0 ? holdRestoreSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
+        int prevSlot = selectedServerSlot();
+        int bestSlot = silent ? getBestToolSlotInHotbar(state, true) : prevSlot;
         boolean needSwap = silent && bestSlot != prevSlot;
         if (needSwap) sendSlotPacket(bestSlot);
 
@@ -730,11 +757,11 @@ public class KekMine extends Module {
         if (needSwap) {
             int hold = holdTicks.get();
             if (hold > 0) {
-                holdRestoreSlot = prevSlot;
+                holdRestoreSlot = restoreSlot;
                 holdRestoreTick = tickCounter + hold;
             } else {
                 sendSlotPacket(prevSlot);
-                holdRestoreSlot = -1;
+                if (secondary == null) holdRestoreSlot = -1;
             }
         }
 
@@ -763,6 +790,7 @@ public class KekMine extends Module {
 
     @Override
     public void onDeactivate() {
+        restoreVisibleSwap();
         if (holdRestoreSlot >= 0) sendSlotPacket(holdRestoreSlot);
         primary = null;
         secondary = null;
@@ -786,10 +814,56 @@ public class KekMine extends Module {
      * Falls back to the current slot when nothing better exists. Uses {@link #canHarvest} (not raw
      * isSuitableFor) so fast non-"suitable" tools like shears on wool are still chosen.
      */
+    public int getBestToolSlotFor(BlockPos pos) {
+        if (mc.world == null || pos == null) return -1;
+        return getBestToolSlotInHotbar(mc.world.getBlockState(pos), true);
+    }
+
+    public boolean beginVisibleSwap(BlockPos pos) {
+        if (mc.player == null || mc.world == null || pos == null || mc.getNetworkHandler() == null) return false;
+        if (visibleRestoreSlot >= 0) restoreVisibleSwap();
+
+        int originalSlot = CompatUtils.getSelectedSlot(mc.player.getInventory());
+        int toolSlot = getBestToolSlotInHotbar(mc.world.getBlockState(pos), true);
+        if (toolSlot < 0 || toolSlot > 8) return false;
+        if (toolSlot == originalSlot) return true;
+
+        visibleRestoreSlot = originalSlot;
+        visibleToolSlot = toolSlot;
+        visibleRestoreAt = System.currentTimeMillis() + 75L;
+        CompatUtils.setSelectedSlot(mc.player.getInventory(), toolSlot);
+        sendSlotPacket(toolSlot);
+        return true;
+    }
+
+    public void tickVisibleSwap() {
+        if (visibleRestoreSlot >= 0 && System.currentTimeMillis() >= visibleRestoreAt) restoreVisibleSwap();
+    }
+
+    public void restoreVisibleSwapNow() {
+        restoreVisibleSwap();
+    }
+
+    private void restoreVisibleSwap() {
+        if (mc.player != null && visibleRestoreSlot >= 0
+            && CompatUtils.getSelectedSlot(mc.player.getInventory()) == visibleToolSlot) {
+            CompatUtils.setSelectedSlot(mc.player.getInventory(), visibleRestoreSlot);
+            sendSlotPacket(visibleRestoreSlot);
+        }
+        visibleRestoreSlot = -1;
+        visibleToolSlot = -1;
+        visibleRestoreAt = 0L;
+    }
+
     private int getBestToolSlotInHotbar(BlockState state) {
+        return getBestToolSlotInHotbar(state, false);
+    }
+
+    private int getBestToolSlotInHotbar(BlockState state, boolean preserveSelectedSlot) {
         if (mc.player == null) return 0;
+        int selectedSlot = CompatUtils.getSelectedSlot(mc.player.getInventory());
         float bestSpeed = 1.0f;
-        int bestSlot = CompatUtils.getSelectedSlot(mc.player.getInventory());
+        int bestSlot = selectedSlot;
 
         // hotbar first, so we never move an item we could just select
         for (int i = 0; i < 9; i++) {
@@ -818,11 +892,29 @@ public class KekMine extends Module {
             }
         }
         if (bestInvSlot != -1) {
-            int targetHotbar = CompatUtils.getSelectedSlot(mc.player.getInventory());
-            for (int h = 0; h < 9; h++) {
-                if (mc.player.getInventory().getStack(h).isEmpty()) {
-                    targetHotbar = h;
-                    break;
+            int targetHotbar = selectedSlot;
+            if (preserveSelectedSlot) {
+                float slowestSpeed = Float.MAX_VALUE;
+                for (int h = 0; h < 9; h++) {
+                    if (h == selectedSlot) continue;
+                    ItemStack stack = mc.player.getInventory().getStack(h);
+                    if (stack.isEmpty()) {
+                        targetHotbar = h;
+                        break;
+                    }
+
+                    float speed = canHarvest(stack, state) ? stack.getMiningSpeedMultiplier(state) : 0f;
+                    if (speed < slowestSpeed) {
+                        slowestSpeed = speed;
+                        targetHotbar = h;
+                    }
+                }
+            } else {
+                for (int h = 0; h < 9; h++) {
+                    if (mc.player.getInventory().getStack(h).isEmpty()) {
+                        targetHotbar = h;
+                        break;
+                    }
                 }
             }
             if (mc.interactionManager != null) {
@@ -842,14 +934,23 @@ public class KekMine extends Module {
     }
 
     public void handleBlockClick(BlockPos pos, BlockState state, boolean silent) {
+        handleBlockClick(pos, state, silent, false);
+    }
+
+    public void handleBlockClick(BlockPos pos, BlockState state, boolean silent, boolean visible) {
         // Break from the face pointing toward our eyes, not a hardcoded UP — the server rejects digs against a
         // face it can't see us reaching, which was causing blocks to intermittently fail to break.
-        handleBlockClick(pos, state, closestVisibleFace(pos), silent);
+        handleBlockClick(pos, state, closestVisibleFace(pos), silent, visible);
     }
 
     public void handleBlockClick(BlockPos pos, BlockState state, Direction dir, boolean silent) {
+        handleBlockClick(pos, state, dir, silent, false);
+    }
+
+    public void handleBlockClick(BlockPos pos, BlockState state, Direction dir, boolean silent, boolean visible) {
         if (isMining(pos)) return;
         if ((mc.player != null && mc.player.isUsingItem())) return;
+        silent = silent && !visible;
 
         if (primary != null && !(doubleBreak.get() && canOpenSecondary())) {
             if (!queue.contains(pos)) queue.addLast(pos);
@@ -863,13 +964,13 @@ public class KekMine extends Module {
                 if (!queue.contains(pos)) queue.addLast(pos);
                 return;
             }
-            if (!silent && !holdingBestTool(state)) {
+            if (!silent && !visible && !holdingBestTool(state)) {
                 // swap this tick, then break next tick with the tool actually held (don't drop the block)
                 swapToBestTool(pos);
                 if (!queue.contains(pos)) queue.addFirst(pos);
                 return;
             }
-            primary = new MineContext(pos, state, true, silent);
+            primary = new MineContext(pos, state, true, silent, visible);
             beginCycle();
             sendStartPackets(pos, dir, primary);
         } else {
@@ -880,7 +981,8 @@ public class KekMine extends Module {
             trace("PARK", primary.pos);
             sendSequencedAction(PlayerActionC2SPacket.Action.STOP_DESTROY_BLOCK, primary.pos, closestVisibleFace(primary.pos));
             secondary = primary.toSecondary();
-            primary = new MineContext(pos, state, true, silent);
+            if (secondary.silent) holdParkedTool(secondary);
+            primary = new MineContext(pos, state, true, silent, visible);
             // The new primary starts out holding the secondary's tool. If that isn't its own tool, mine it with
             // the held tool from the start so its predicted threshold matches what the server does.
             if (!sameToolFor(primary.state, secondary.state)) primary.initMiningTool(secondary.miningTool);
@@ -903,22 +1005,27 @@ public class KekMine extends Module {
         BlockState state = mc.world.getBlockState(pos);
         if (state.isAir() || !BlockUtils.canBreak(pos)) return;
         event.cancel();
-        if (BlockUtils.canInstaBreak(pos) || (canSilentSwap() && bestToolInstaBreaks(pos))) {
-            instantKekBlock(pos, event.direction, canSilentSwap());
+        boolean visible = visibleSwap.get();
+        boolean silent = canSilentSwap() && !visible;
+        if (BlockUtils.canInstaBreak(pos) || (silent && bestToolInstaBreaks(pos))) {
+            instantKekBlock(pos, event.direction, silent, visible);
         } else {
-            handleBlockClick(pos, state, event.direction, canSilentSwap());
+            handleBlockClick(pos, state, event.direction, silent, visible);
         }
     }
 
     @EventHandler
     private void onTick(TickEvent.Pre event) {
+        tickVisibleSwap();
         if (mc.player == null || mc.world == null) return;
         tickCounter++;
         lastTickEnvFactor = thisTickEnvFactor;
         thisTickEnvFactor = environmentFactor();
-        if (holdRestoreSlot >= 0 && tickCounter >= holdRestoreTick) {
+        if (holdRestoreSlot >= 0 && tickCounter >= holdRestoreTick
+            && primary == null && secondary == null && queue.isEmpty()) {
             sendSlotPacket(holdRestoreSlot);
             holdRestoreSlot = -1;
+            holdRestoreTick = -1;
         }
         if ((mc.player != null && mc.player.isUsingItem()) || mc.player.isUsingItem()) return;
 
@@ -948,7 +1055,7 @@ public class KekMine extends Module {
                 // Its own-best-tool threshold would be wrong here and cause rejected / never-breaking blocks.
                 primary.setMiningTool(secondary.miningTool);
                 if (primary.getProgress() >= 1.0) finishBlock(primary);
-            } else if (!primary.silent && !holdingBestTool(primary.state)) {
+            } else if (!primary.silent && !primary.visibleSwap && !holdingBestTool(primary.state)) {
                 // Secondary just broke but we're still holding its tool. If the primary is already done with
                 // that tool, finish it now; otherwise swap to the primary's own tool for the rest of the break.
                 if (primary.getProgress() >= 1.0) finishBlock(primary);
@@ -965,7 +1072,9 @@ public class KekMine extends Module {
 
         // Handle rebreak if allowed and not busy breaking other blocks
         if (autoRebreak.get() && lastBlock != null && primary == null && secondary == null && queue.isEmpty() && !notInRange(lastBlock)) {
-            rebreakLastBlock(new MineContext(lastBlock, mc.world.getBlockState(lastBlock), true), canSilentSwap());
+            boolean visible = visibleSwap.get();
+            rebreakLastBlock(new MineContext(lastBlock, mc.world.getBlockState(lastBlock), true,
+                canSilentSwap() && !visible, visible), canSilentSwap() && !visible);
         }
     }
 
@@ -988,13 +1097,14 @@ public class KekMine extends Module {
             if (!canStart()) return;
             BlockPos pos = queue.pollFirst();
             BlockState state = mc.world.getBlockState(pos);
-            boolean silent = canSilentSwap();
-            if (!silent && !holdingBestTool(state)) {
+            boolean visible = visibleSwap.get();
+            boolean silent = canSilentSwap() && !visible;
+            if (!silent && !visible && !holdingBestTool(state)) {
                 swapToBestTool(pos);
                 queue.addFirst(pos); // don't drop the block while we spend this tick swapping tools
                 return;
             }
-            primary = new MineContext(pos, state, true, silent);
+            primary = new MineContext(pos, state, true, silent, visible);
             beginCycle();
             sendStartPackets(primary.pos, closestVisibleFace(primary.pos), primary);
             // Falls through to the handoff below ON PURPOSE: if more blocks are waiting, this one is parked in
@@ -1014,7 +1124,9 @@ public class KekMine extends Module {
             BlockPos nextPos = queue.pollFirst();
             BlockState nextState = mc.world.getBlockState(nextPos);
             secondary = primary.toSecondary();
-            primary = new MineContext(nextPos, nextState, true, canSilentSwap());
+            if (secondary.silent) holdParkedTool(secondary);
+            boolean visible = visibleSwap.get();
+            primary = new MineContext(nextPos, nextState, true, canSilentSwap() && !visible, visible);
             // The new primary starts out holding the secondary's tool. If that isn't its own tool, mine it with
             // the held tool from the start so its predicted threshold matches what the server does.
             if (!sameToolFor(primary.state, secondary.state)) primary.initMiningTool(secondary.miningTool);
@@ -1128,7 +1240,9 @@ public class KekMine extends Module {
      */
     private void sendStartPackets(BlockPos pos, Direction dir, MineContext ctx) {
         trace("START", pos);
-        if (!ctx.silent || !ctx.isInstaBreakable || ctx.heldInstaBreakable) {
+        // A parked secondary needs the server to keep using its tool while the new primary starts.
+        // The primary is predicted with that same tool until the secondary completes.
+        if (ctx.isPrimary && secondary != null && ctx.silent) {
             sendStartPackets(pos, dir);
             if (!ctx.isInstaBreakable && !ctx.initialOffsetSent) {
                 sendStartOffset(pos, dir);
@@ -1137,31 +1251,41 @@ public class KekMine extends Module {
             return;
         }
 
-        int prevSlot = holdRestoreSlot >= 0 ? holdRestoreSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
-        int bestSlot = getBestToolSlotInHotbar(ctx.state);
+        if (!ctx.silent || ctx.heldInstaBreakable) {
+            sendStartPackets(pos, dir);
+            if (!ctx.isInstaBreakable && !ctx.initialOffsetSent) {
+                sendStartOffset(pos, dir);
+                ctx.initialOffsetSent = true;
+            }
+            return;
+        }
+
+        int restoreSlot = holdRestoreSlot >= 0 ? holdRestoreSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
+        int prevSlot = selectedServerSlot();
+        int bestSlot = getBestToolSlotInHotbar(ctx.state, true);
         boolean needSwap = bestSlot != prevSlot;
 
         if (needSwap) sendSlotPacket(bestSlot);
         sendStartPackets(pos, dir); // START breaks the block server-side while the tool is held
         if (needSwap) {
-            int hold = holdTicks.get();
-            if (hold > 0) {
-                holdRestoreSlot = prevSlot;
-                holdRestoreTick = tickCounter + hold;
-            } else {
-                sendSlotPacket(prevSlot);
-                holdRestoreSlot = -1;
-            }
+            holdRestoreSlot = restoreSlot;
+            holdRestoreTick = Integer.MAX_VALUE;
+        }
+        if (!ctx.isInstaBreakable && !ctx.initialOffsetSent) {
+            sendStartOffset(pos, dir);
+            ctx.initialOffsetSent = true;
         }
     }
 
     private void rebreakLastBlock(MineContext ctx, boolean silent) {
         if (mc.world == null || mc.player == null) return;
         Direction dir = closestVisibleFace(ctx.pos);
-        int prevSlot = holdRestoreSlot >= 0 ? holdRestoreSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
-        int bestSlot = silent ? getBestToolSlotInHotbar(ctx.state) : prevSlot;
+        int restoreSlot = holdRestoreSlot >= 0 ? holdRestoreSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
+        int prevSlot = selectedServerSlot();
+        int bestSlot = silent ? getBestToolSlotInHotbar(ctx.state, true) : prevSlot;
         boolean needSwap = silent && bestSlot != prevSlot;
 
+        if (ctx.visibleSwap) beginVisibleSwap(ctx.pos);
         if (needSwap) sendSlotPacket(bestSlot);
         // A single STOP is enough to rebreak: a block we're allowed to rebreak is one the server still
         // considers mid-destroy, so it always breaks instantly regardless of its hardness. No START needed.
@@ -1172,11 +1296,11 @@ public class KekMine extends Module {
         if (needSwap) {
             int hold = holdTicks.get();
             if (hold > 0) {
-                holdRestoreSlot = prevSlot;
+                holdRestoreSlot = restoreSlot;
                 holdRestoreTick = tickCounter + hold;
             } else {
                 sendSlotPacket(prevSlot);
-                holdRestoreSlot = -1;
+                if (secondary == null) holdRestoreSlot = -1;
             }
         }
 
@@ -1211,7 +1335,8 @@ public class KekMine extends Module {
                 // started, where our (stale) prediction happened to land just after the real completion.
                 // All we send is the tool: the server's own completion tick reads the HELD item (see
                 // holdParkedTool), so under silent-swap the parked block never progresses without it.
-                if (ctx.silent) holdParkedTool(ctx);
+                if (ctx.visibleSwap) beginVisibleSwap(ctx.pos);
+                else if (ctx.silent) holdParkedTool(ctx);
                 lastBreakTime = System.currentTimeMillis();
             } else if (ctx.silent && ctx.isInstaBreakable) {
                 // silent + insta: the break already fired on the START packet with the tool held (see the
@@ -1219,23 +1344,28 @@ public class KekMine extends Module {
                 // there's nothing to send — just fall through to the predicted removal below.
                 lastBreakTime = System.currentTimeMillis();
             } else if (ctx.silent) {
-                // silent non-insta: select the tool, send the break while holding it, then restore.
-                int prevSlot = holdRestoreSlot >= 0 ? holdRestoreSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
-                int bestSlot = getBestToolSlotInHotbar(ctx.state);
+                // Keep the tool selected from START through STOP so the server accumulates valid progress.
+                int restoreSlot = holdRestoreSlot >= 0 ? holdRestoreSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
+                int prevSlot = selectedServerSlot();
+                int bestSlot = getBestToolSlotInHotbar(ctx.state, true);
                 boolean needSwap = bestSlot != prevSlot;
 
                 if (needSwap) sendSlotPacket(bestSlot);
                 sendStop(ctx.pos, face);
-                if (needSwap) {
+                if (needSwap || holdRestoreSlot >= 0) {
                     int hold = holdTicks.get();
-                    if (hold > 0) {
-                        holdRestoreSlot = prevSlot;
-                        holdRestoreTick = tickCounter + hold;
+                    if (hold > 0 || secondary != null) {
+                        holdRestoreSlot = restoreSlot;
+                        holdRestoreTick = secondary != null ? Integer.MAX_VALUE : tickCounter + hold;
                     } else {
                         sendSlotPacket(prevSlot);
                         holdRestoreSlot = -1;
+                        holdRestoreTick = -1;
                     }
                 }
+            } else if (ctx.visibleSwap) {
+                beginVisibleSwap(ctx.pos);
+                sendStop(ctx.pos, face);
             } else {
                 // non-silent: hold the tool this block was actually mined with, then send the break. During a
                 // tool conflict that's the secondary's held tool (already in hand), so we must NOT yank it away

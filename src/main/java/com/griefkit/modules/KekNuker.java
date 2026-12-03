@@ -22,6 +22,7 @@ import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.math.Vec3i;
+import net.minecraft.network.packet.c2s.play.UpdateSelectedSlotC2SPacket;
 
 import java.awt.*;
 import java.util.*;
@@ -112,6 +113,20 @@ public class KekNuker extends Module {
         .build()
     );
 
+    private final Setting<Boolean> silentSwap = sgGeneral.add(new BoolSetting.Builder()
+        .name("silent-swap")
+        .description("Spoofs the server-side tool slot while keeping your visible held item unchanged.")
+        .defaultValue(false)
+        .build()
+    );
+
+    private final Setting<Boolean> visibleSwap = sgGeneral.add(new BoolSetting.Builder()
+        .name("visible-swap")
+        .description("Temporarily selects the best tool for the break packet, then restores your previous slot.")
+        .defaultValue(false)
+        .build()
+    );
+
     private final Setting<ListMode> listMode = sgGeneral.add(new EnumSetting.Builder<ListMode>()
         .name("list-mode")
         .description("Selection mode")
@@ -187,6 +202,9 @@ public class KekNuker extends Module {
     private BlockPos chunkScanGoal = null;
     private BlockPos chunkScanRingBest = null;
     private boolean wasBreaking = false;
+    private BlockPos silentSwapTarget;
+    private int silentSwapRestoreSlot = -1;
+    private int silentSwapTimeoutTick = -1;
 
     public KekNuker() {
         super(GriefKit.RARASAN1115, "kek-nuker", "Mines blocks in radius of the player");
@@ -210,6 +228,9 @@ public class KekNuker extends Module {
         chunkScanGoal = null;
         chunkScanRingBest = null;
         wasBreaking = false;
+        silentSwapTarget = null;
+        silentSwapRestoreSlot = -1;
+        silentSwapTimeoutTick = -1;
 
         if (nukerMode.get() == NukerMode.BaritoneSelection && !false) {
             error("Baritone selection is not implemented in this build. Switch to Normal mode.");
@@ -219,6 +240,8 @@ public class KekNuker extends Module {
 
     @Override
     public void onDeactivate() {
+        kekStance.restoreVisibleSwapNow();
+        restoreSilentSwap();
         nukerPositions.clear();
         blocksToBreak.clear();
         kekStance.queue.clear();
@@ -227,11 +250,44 @@ public class KekNuker extends Module {
         chunkScanRadius = -1;
     }
 
+    private boolean beginSilentSwap(BlockPos pos) {
+        if (mc.player == null || mc.world == null || mc.getNetworkHandler() == null) return false;
+
+        if (silentSwapTarget != null) {
+            if (silentSwapTarget.equals(pos)) return true;
+            if (!mc.world.getBlockState(silentSwapTarget).isAir() && currentTick < silentSwapTimeoutTick) return false;
+            restoreSilentSwap();
+        }
+
+        int toolSlot = kekStance.getBestToolSlotFor(pos);
+        if (toolSlot < 0 || toolSlot > 8) return false;
+
+        silentSwapRestoreSlot = com.griefkit.utils.CompatUtils.getSelectedSlot(mc.player.getInventory());
+        silentSwapTarget = pos.toImmutable();
+        silentSwapTimeoutTick = currentTick + Math.max(1, kekStance.breakTimeout.get());
+        mc.getNetworkHandler().sendPacket(new UpdateSelectedSlotC2SPacket(toolSlot));
+        return true;
+    }
+
+    private void restoreSilentSwap() {
+        if (silentSwapRestoreSlot >= 0 && silentSwapRestoreSlot < 9 && mc.getNetworkHandler() != null) {
+            mc.getNetworkHandler().sendPacket(new UpdateSelectedSlotC2SPacket(silentSwapRestoreSlot));
+        }
+        silentSwapTarget = null;
+        silentSwapRestoreSlot = -1;
+        silentSwapTimeoutTick = -1;
+    }
+
     @EventHandler
     public void onTick(TickEvent.Pre event) {
+        kekStance.tickVisibleSwap();
         if (mc.player == null || mc.world == null) return;
-        if ((mc.player != null && mc.player.isUsingItem())) return;
         currentTick++;
+        if (silentSwapTarget != null
+            && (mc.world.getBlockState(silentSwapTarget).isAir() || currentTick >= silentSwapTimeoutTick)) {
+            restoreSilentSwap();
+        }
+        if (mc.player.isUsingItem()) return;
 
         // Clean up stale break attempts (positions that failed or timed out)
         recentBreakAttempts.entrySet().removeIf(entry -> {
@@ -375,16 +431,24 @@ public class KekNuker extends Module {
                 if (kekMine.isActive()) {
                     if (!kekStance.canBreak()) {
                         Direction face = closestFace(mc.player.getEyePos(), pos);
+                        boolean visible = visibleSwap.get();
+                        boolean silent = silentSwap.get() && !visible;
                         if (ctx.isInstaBreakable) {
-                            instantKekBlock(pos, face, false);
+                            instantKekBlock(pos, face, silent, visible);
                             count++;
                         } else {
-                            kekStance.handleBlockClick(pos, state, face, false);
+                            kekStance.handleBlockClick(pos, state, face, silent, visible);
                         }
                         recentBreakAttempts.put(pos, currentTick);
                     }
                 } else {
-                    kekStance.swapToBestTool(pos);
+                    if (visibleSwap.get()) {
+                        kekStance.beginVisibleSwap(pos);
+                    } else if (silentSwap.get()) {
+                        if (!beginSilentSwap(pos)) continue;
+                    } else {
+                        kekStance.swapToBestTool(pos);
+                    }
                     BlockUtils.breakBlock(pos, true);
                     count++;
                     if (!BlockUtils.canInstaBreak(pos)) break;

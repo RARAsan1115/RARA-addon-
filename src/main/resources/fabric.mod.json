@@ -22,6 +22,7 @@
   "mixins": [
     "griefkit.mixins.json"
   ],
+  "accessWidener": "griefkit.accesswidener",
   "custom": {
     "meteor-client:color": "0, 170, 255"
   },

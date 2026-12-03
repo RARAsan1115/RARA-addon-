@@ -3,6 +3,10 @@ plugins {
     id("dev.kikugie.stonecutter")
 }
 
+loom {
+    accessWidenerPath = rootProject.file("src/main/resources/griefkit.accesswidener")
+}
+
 val mcVersion = stonecutter.current.version
 
 base {

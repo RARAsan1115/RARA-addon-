@@ -1,3 +1,4 @@
 accessWidener v2 named
 
+accessible class net/minecraft/client/particle/FireworksSparkParticle$Explosion
 accessible method net/minecraft/client/network/ClientPlayerInteractionManager sendSequencedPacket (Lnet/minecraft/client/world/ClientWorld;Lnet/minecraft/client/network/SequencedPacketCreator;)V

@@ -89,6 +89,10 @@ public class GriefKit extends MeteorAddon {
 
         Modules.get().add(new MapPlacer());
 
+        Modules.get().add(new BounceSimulation());
+
+        Modules.get().add(new HachimiEffect());
+
         GuiThemes.add(new RaraGuiTheme());
 
         Modules.get().add(new KekMine());
