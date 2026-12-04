@@ -95,6 +95,7 @@ public class GriefKit extends MeteorAddon {
         Modules.get().add(new Graveyard());
         Modules.get().add(new MobGearESP());
         Modules.get().add(new Washere());
+        Modules.get().add(new Greeter());
 
         GuiThemes.add(new RaraGuiTheme());
 
