@@ -4,7 +4,8 @@
   "compatibilityLevel": "JAVA_21",
   "client": [
     "ClientWorldAccessor",
-    "ClientPlayerInteractionManagerMixin"
+    "ClientPlayerInteractionManagerMixin",
+    "SignEditScreenAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

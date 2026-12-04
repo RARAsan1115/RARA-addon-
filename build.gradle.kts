@@ -33,6 +33,10 @@ dependencies {
     mappings("net.fabricmc:yarn:${properties["yarn_mappings"] as String}:v2")
     modImplementation("net.fabricmc:fabric-loader:${properties["loader_version"] as String}")
     modImplementation("meteordevelopment:meteor-client:${properties["meteor_version"] as String}")
+    implementation("net.java.dev.jna:jna:5.15.0")
+    implementation("net.java.dev.jna:jna-platform:5.15.0")
+    include("net.java.dev.jna:jna:5.15.0")
+    include("net.java.dev.jna:jna-platform:5.15.0")
 }
 
 tasks {

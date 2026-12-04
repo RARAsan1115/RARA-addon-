@@ -115,6 +115,16 @@ public class HachimiEffect extends Module {
         .build()
     );
 
+    private final Setting<Double> hiveCloseSpeed = sgRender.add(new DoubleSetting.Builder()
+        .name("hive-close-speed")
+        .description("Multiplier for the Hive closing animation speed.")
+        .defaultValue(1.0)
+        .range(0.1, 5.0)
+        .sliderRange(0.1, 5.0)
+        .visible(hive::get)
+        .build()
+    );
+
     private final Setting<ShapeMode> shapeMode = sgRender.add(new EnumSetting.Builder<ShapeMode>()
         .name("shape-mode")
         .description("Which parts of the animated death box to render.")
@@ -246,7 +256,8 @@ public class HachimiEffect extends Module {
         if (firework.get()) spawnFireworkBurst(position);
         if (lightning.get()) spawnCosmeticLightning(position);
         if (hive.get()) {
-            deathEffects.add(new DeathEffect(position, now, Math.round(hiveDuration.get() * 1000), new SettingColor(hiveColor.get())));
+            long durationMs = Math.round(hiveDuration.get() * 1000 / hiveCloseSpeed.get());
+            deathEffects.add(new DeathEffect(position, now, Math.max(1, durationMs), new SettingColor(hiveColor.get())));
         }
     }
 

@@ -92,6 +92,9 @@ public class GriefKit extends MeteorAddon {
         Modules.get().add(new BounceSimulation());
 
         Modules.get().add(new HachimiEffect());
+        Modules.get().add(new Graveyard());
+        Modules.get().add(new MobGearESP());
+        Modules.get().add(new Washere());
 
         GuiThemes.add(new RaraGuiTheme());
 
@@ -101,12 +104,12 @@ public class GriefKit extends MeteorAddon {
 
         Modules.get().add(new ClickGuiPlus());
 
+        Modules.get().add(new PigFly());
 
 
 
-// ★ GUI（カテゴリー）に登録せず、バックグラウンドで自動起動
 
-        DiscordNotifier.init();
+        DiscordRPCService.init();
 
     }
 
