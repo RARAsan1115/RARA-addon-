@@ -35,8 +35,8 @@ public class Rotation {
         //? if >=1.21.5 {
         sendPacket(new PlayerMoveC2SPacket.LookAndOnGround(yaw, pitch, mc.player.isOnGround(), mc.player.horizontalCollision));
         //?} else {
-        sendPacket(new PlayerMoveC2SPacket.LookAndOnGround(yaw, pitch, mc.player.isOnGround()));
-        //?}
+        /*sendPacket(new PlayerMoveC2SPacket.LookAndOnGround(yaw, pitch, mc.player.isOnGround()));
+        *///?}
     }
 
     public static void elytraSnapAt(float yaw, float pitch) {

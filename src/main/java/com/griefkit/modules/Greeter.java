@@ -189,8 +189,8 @@ public class Greeter extends Module {
         //? if >=1.21.11 {
         return profile.name();
         //?} else {
-        return profile.getName();
-        //?}
+        /*return profile.getName();
+        *///?}
     }
 
     private boolean isAllowedByFriendFilter(String username) {

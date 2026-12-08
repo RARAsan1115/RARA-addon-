@@ -1,0 +1,25 @@
+{
+  "required": false,
+  "package": "com.hunterbuddy.modules.mixin",
+  "plugin": "com.griefkit.mixin.HunterBuddyPortMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "DroneCameraMixin",
+    "EntityGlowMixin",
+    "EntityTeamColorMixin",
+    "render.ShaderLoaderGlowMixin",
+    "render.CloudRendererSkyboxMixin",
+    "render.SkyRenderingSkyboxMixin",
+    "render.WorldRendererSkyboxMixin",
+    "render.GameRendererDroneHandMixin",
+    "render.InGameHudDroneCrosshairMixin",
+    "render.EntityOutlineAlphaMixin",
+    "render.WorldRendererGlowMixin",
+    "render.WorldRendererOutlineMixin",
+    "render.GameRendererHandGlowMixin",
+    "render.OrderedRenderCommandQueueHandGlowMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

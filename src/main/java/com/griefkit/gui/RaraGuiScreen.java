@@ -177,11 +177,11 @@ public final class RaraGuiScreen extends Screen {
         return handleMouseClicked(click.x(), click.y(), click.button());
     }
     //?} else {
-    @Override
+    /*@Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         return handleMouseClicked(mouseX, mouseY, button);
     }
-    //?}
+    *///?}
 
     private boolean handleMouseClicked(double xPos, double yPos, int button) {
         int mouseX = (int) xPos;
@@ -271,11 +271,11 @@ public final class RaraGuiScreen extends Screen {
         return handleKeyPressed(input.key());
     }
     //?} else {
-    @Override
+    /*@Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         return handleKeyPressed(keyCode);
     }
-    //?}
+    *///?}
 
     private boolean handleKeyPressed(int key) {
         if (key == GLFW.GLFW_KEY_ESCAPE) {
@@ -308,12 +308,12 @@ public final class RaraGuiScreen extends Screen {
         return false;
     }
     //?} else {
-    @Override
+    /*@Override
     public boolean charTyped(char chr, int modifiers) {
         if (Character.isISOControl(chr)) return false;
         return handleCharTyped(String.valueOf(chr));
     }
-    //?}
+    *///?}
 
     private boolean handleCharTyped(String value) {
         if (searchFocused && !value.isEmpty()) {

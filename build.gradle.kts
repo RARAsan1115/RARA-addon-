@@ -8,6 +8,28 @@ loom {
 }
 
 val mcVersion = stonecutter.current.version
+// The HunterBuddy render port is built against the 1.21.11 Blaze3D pipeline.
+// On 1.21.1 the sources and assets are left out entirely so the base addon
+// still builds and loads.
+val modernRender = mcVersion.startsWith("1.21.11")
+
+if (!modernRender) {
+    // The render pipeline port (Shader / Skybox / DroneCamera / ChunkRadar and their
+    // supporting classes) uses the 1.21.11 Blaze3D API. Keep only the parts that are
+    // version-neutral: the spawner detector and its HUD.
+    sourceSets["main"].java.apply {
+        exclude("com/hunterbuddy/modules/Shader.java")
+        exclude("com/hunterbuddy/modules/Skybox.java")
+        exclude("com/hunterbuddy/modules/ChunkRadar.java")
+        exclude("com/hunterbuddy/modules/DroneCamera.java")
+        exclude("com/hunterbuddy/modules/DroneStageSource.java")
+        exclude("com/hunterbuddy/modules/mixin/**")
+        exclude("com/hunterbuddy/render/**")
+        exclude("com/hunterbuddy/hud/ChunkRadarHud.java")
+        exclude("com/hunterbuddy/hud/HudEditing.java")
+        exclude("com/hunterbuddy/util/**")
+    }
+}
 
 base {
     archivesName = properties["archives_base_name"] as String
@@ -37,6 +59,14 @@ dependencies {
     implementation("net.java.dev.jna:jna-platform:5.15.0")
     include("net.java.dev.jna:jna:5.15.0")
     include("net.java.dev.jna:jna-platform:5.15.0")
+    if (mcVersion.startsWith("1.21.11")) {
+        compileOnly(files(
+            rootProject.file("libs/LambdaEvents-2.4.2.jar"),
+            rootProject.file("libs/XaeroPlus-2.33.1+fabric-1.21.11-WM1.41.2-MM26.1.4.jar"),
+            rootProject.file("libs/xaerominimap-fabric-1.21.11-26.1.4.jar"),
+            rootProject.file("libs/xaeroworldmap-fabric-1.21.11-1.41.2.jar")
+        ))
+    }
 }
 
 tasks {
@@ -46,11 +76,28 @@ tasks {
             "mc_version" to mcVersion,
         )
 
+        if (!modernRender) {
+            exclude("assets/hunterbuddy/shaders/**")
+            exclude("assets/hunterbuddy/textures/radar/**")
+            exclude("hunterbuddy_port.mixins.json")
+            exclude("assets/minecraft/shaders/core/rendertype_outline.fsh")
+        }
+
         inputs.properties(propertyMap)
         filteringCharset = "UTF-8"
 
         filesMatching("fabric.mod.json") {
             expand(propertyMap)
+        }
+
+        if (!modernRender) {
+            doLast {
+                val modJson = layout.buildDirectory.file("resources/main/fabric.mod.json").get().asFile
+                if (modJson.exists()) {
+                    val text = modJson.readText()
+                    modJson.writeText(text.replace(",\n    \"hunterbuddy_port.mixins.json\"", ""))
+                }
+            }
         }
     }
 

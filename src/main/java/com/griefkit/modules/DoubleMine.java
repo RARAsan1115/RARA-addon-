@@ -444,8 +444,8 @@ public class DoubleMine extends Module {
                 breakSpeed *= (float) mc.player.getAttributeValue(EntityAttributes.SUBMERGED_MINING_SPEED);
             }
             //?} else {
-            if (mc.player.isSubmergedIn(FluidTags.WATER)) breakSpeed *= 0.2f;
-            //?}
+            /*if (mc.player.isSubmergedIn(FluidTags.WATER)) breakSpeed *= 0.2f;
+            *///?}
 
             // Not on ground penalty
             if (!mc.player.isOnGround()) {

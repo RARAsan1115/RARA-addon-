@@ -145,15 +145,15 @@ public class FakeFly extends Module {
         //? if >=1.21.6 {
         return player.isGliding();
         //?} else {
-        return player.isFallFlying();
-        //?}
+        /*return player.isFallFlying();
+        *///?}
     }
 
     private void startGliding(ClientPlayerEntity player) {
         //? if >=1.21.6 {
         player.startGliding();
         //?} else {
-        player.startFallFlying();
-        //?}
+        /*player.startFallFlying();
+        *///?}
     }
 }

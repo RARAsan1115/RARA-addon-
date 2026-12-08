@@ -484,8 +484,8 @@ public class KekMine extends Module {
             factor *= (float) mc.player.getAttributeValue(EntityAttributes.SUBMERGED_MINING_SPEED);
         }
         //?} else {
-        if (mc.player.isSubmergedIn(FluidTags.WATER)) factor *= 0.2f;
-        //?}
+        /*if (mc.player.isSubmergedIn(FluidTags.WATER)) factor *= 0.2f;
+        *///?}
         if (!mc.player.isOnGround()) factor /= 5.0F;
         return factor;
     }

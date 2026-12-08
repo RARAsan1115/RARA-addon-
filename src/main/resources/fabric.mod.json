@@ -20,7 +20,8 @@
     ]
   },
   "mixins": [
-    "griefkit.mixins.json"
+    "griefkit.mixins.json",
+    "hunterbuddy_port.mixins.json"
   ],
   "accessWidener": "griefkit.accesswidener",
   "custom": {

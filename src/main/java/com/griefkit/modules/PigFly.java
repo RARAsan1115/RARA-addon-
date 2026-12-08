@@ -154,8 +154,8 @@ public class PigFly extends Module {
         //? if >=1.21.11 {
         mc.getNetworkHandler().sendPacket(VehicleMoveC2SPacket.fromVehicle(vehicle));
         //?} else {
-        mc.getNetworkHandler().sendPacket(new VehicleMoveC2SPacket(vehicle));
-        //?}
+        /*mc.getNetworkHandler().sendPacket(new VehicleMoveC2SPacket(vehicle));
+        *///?}
     }
 
     private void finishCycle() {

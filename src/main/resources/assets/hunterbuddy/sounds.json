@@ -1,0 +1,12 @@
+{
+  "spawner_found": {
+    "sounds": [
+      "hunterbuddy:spawner_found"
+    ]
+  },
+  "spawner_failed": {
+    "sounds": [
+      "hunterbuddy:spawner_failed"
+    ]
+  }
+}
