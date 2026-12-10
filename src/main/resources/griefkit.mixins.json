@@ -5,7 +5,10 @@
   "client": [
     "ClientWorldAccessor",
     "ClientPlayerInteractionManagerMixin",
-    "SignEditScreenAccessor"
+    "SignEditScreenAccessor",
+    "CategoryAccessor",
+    "TitleScreenMixin",
+    "SplashTextMixin"
   ],
   "injectors": {
     "defaultRequire": 1

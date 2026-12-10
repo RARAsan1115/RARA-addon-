@@ -14,3 +14,13 @@ stonecutter registerChiseled tasks.register("chiseledDeploy", stonecutter.chisel
     group = "griefkit"
     ofTask("deploy")
 }
+
+// Every version writes its jar to the root `build/libs`, but the version
+// projects' own `clean` only removes `versions/<ver>/build`. Make the root
+// `clean` remove the shared output directory as well, so `gradlew clean build`
+// really rebuilds the jars from scratch.
+tasks.register<Delete>("clean") {
+    group = "build"
+    description = "Deletes the shared build directory at the repository root."
+    delete(layout.buildDirectory)
+}

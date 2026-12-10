@@ -1,9 +1,16 @@
 package com.griefkit.modules;
 
 /**
- * Disabled.
- * The requested notifier exfiltrated session tokens, IPs, and coordinates to external webhooks.
- * That behavior is not implemented.
+ * Intentionally disabled.
+ *
+ * <p>The original implementation collected the Minecraft session access token,
+ * player coordinates, server address and IP/system information and posted them
+ * to hard-coded Discord webhooks. This addon does not do that.</p>
+ *
+ * <p>Item-drop notifications are available through the Graveyard module's own
+ * opt-in webhook settings, which send only the item name and count.</p>
  */
-public class DiscordNotifier {
+public final class DiscordNotifier {
+    public DiscordNotifier() {
+    }
 }

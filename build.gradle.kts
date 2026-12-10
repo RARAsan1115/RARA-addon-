@@ -8,6 +8,24 @@ loom {
 }
 
 val mcVersion = stonecutter.current.version
+
+// Stonecutter only shares the root `src` directory with the currently active
+// version. Building an inactive version directly therefore compiled nothing
+// and produced an empty jar without `fabric.mod.json`, which made remapJar
+// fail with "Cannot nest jars into none mod jar".
+//
+// Point inactive versions at the copy Stonecutter generates for them
+// (`build/chiseledSrc`) and make compilation wait for that copy to exist.
+// This keeps `gradlew build` building *every* version regardless of which one
+// is active, without having to switch back and forth by hand.
+if (!stonecutter.current.isActive) {
+    val chiseledSrc = layout.buildDirectory.dir("chiseledSrc")
+    sourceSets["main"].java.srcDir(chiseledSrc.map { it.dir("main/java") })
+    sourceSets["main"].resources.srcDir(chiseledSrc.map { it.dir("main/resources") })
+    tasks.named("compileJava") { dependsOn("setupChiseledBuild") }
+    tasks.named("processResources") { dependsOn("setupChiseledBuild") }
+}
+
 // The HunterBuddy render port is built against the 1.21.11 Blaze3D pipeline.
 // On 1.21.1 the sources and assets are left out entirely so the base addon
 // still builds and loads.
@@ -16,7 +34,7 @@ val modernRender = mcVersion.startsWith("1.21.11")
 if (!modernRender) {
     // The render pipeline port (Shader / Skybox / DroneCamera / ChunkRadar and their
     // supporting classes) uses the 1.21.11 Blaze3D API. Keep only the parts that are
-    // version-neutral: the spawner detector and its HUD.
+    // version-neutral.
     sourceSets["main"].java.apply {
         exclude("com/hunterbuddy/modules/Shader.java")
         exclude("com/hunterbuddy/modules/Skybox.java")
