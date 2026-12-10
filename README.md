@@ -8,7 +8,7 @@
 
 RARA Addon is a client-side Fabric addon for [Meteor Client](https://meteorclient.com), built around highway work, regear defence, portal hunting, PvP utility, rendering and inventory logistics on 2b2t.
 
-Created by **RARAsan1115**, **Dexi** and **Flagships**.
+Created by **RARAsan1115**,
 
 **Targets:** Minecraft **1.21.1** and **1.21.11**  
 **Requires:** Java 21, Fabric Loader and a Meteor Client build for the matching Minecraft version.
