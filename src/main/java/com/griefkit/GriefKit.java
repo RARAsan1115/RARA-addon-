@@ -67,6 +67,7 @@ public class GriefKit extends MeteorAddon {
         Modules.get().add(new MapPlacer());
         Modules.get().add(new HachimiEffect());
         Modules.get().add(new Graveyard());
+        Modules.get().add(new ArtWebhook());
         Modules.get().add(new FlightTrail());
         Modules.get().add(new PortalTracker());
         Modules.get().add(new PortalSpawnESP());

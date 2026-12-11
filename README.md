@@ -8,7 +8,7 @@
 
 RARA Addon is a client-side Fabric addon for [Meteor Client](https://meteorclient.com), built around highway work, regear defence, portal hunting, PvP utility, rendering and inventory logistics on 2b2t.
 
-Created by **RARAsan1115**,
+Created by **RARAsan1115**.
 
 **Targets:** Minecraft **1.21.1** and **1.21.11**  
 **Requires:** Java 21, Fabric Loader and a Meteor Client build for the matching Minecraft version.
@@ -79,6 +79,7 @@ Only modules registered by `GriefKit` are listed below.
 | Category | Meteor name | Description |
 |---|---|---|
 | World | `washere` | Sign-editor filler with per-line modes: MCID, date, custom text, file line, username, timestamp, UUID, Base64, Hex, ROT13 and more. Keeps the four-line sign layout and can hide text with padding. |
+| World | `art-webhook` | Reports new banner patterns and filled maps in item frames to separate Discord webhooks, each with an optional rendered PNG. Banner patterns are deduplicated by base colour and layers; maps by dimension, frame position and map ID. Scan radius goes up to 320 chunks, limited by loaded chunks. |
 | Misc | `Greeter` | Sends configurable join and leave messages, publicly or by tell, optionally only for Meteor friends. |
 | Movement | `pig-fly` | Manages Pig/Strider dummy input and `VEHICLE_MOVE` timing for hover and climb profiles. |
 
