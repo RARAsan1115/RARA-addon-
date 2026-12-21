@@ -1,19 +1,25 @@
 package com.griefkit.utils.entity;
 
+import com.griefkit.events.KeyboardInputEvent;
 import net.minecraft.util.math.MathHelper;
 
 import static meteordevelopment.meteorclient.MeteorClient.mc;
 
 public class MoveFixUtil {
-    public static void fixMovement(float forward, float strafe, float yaw) {
+    public static void fixMovement(KeyboardInputEvent event, float yaw) {
+        float forward = event.getForward();
+        float strafe = event.getStrafe();
+
         int angleUnit = 45;
         float angleTolerance = 22.5f;
 
-        float directionFactor = Math.max(Math.abs(forward), Math.abs(strafe));
+        float directionFactor =
+                Math.max(Math.abs(forward), Math.abs(strafe));
 
-        double angleDifference = MathHelper.wrapDegrees(
-            getDirection(forward, strafe) - yaw
-        );
+        double angleDifference =
+                MathHelper.wrapDegrees(
+                        getDirection(forward, strafe) - yaw
+                );
 
         double angleDistance = Math.abs(angleDifference);
 
@@ -27,19 +33,24 @@ public class MoveFixUtil {
         }
 
         if (angleDifference >= angleUnit - angleTolerance
-            && angleDifference <= 180.0F - angleUnit + angleTolerance) {
+                && angleDifference <= 180.0F - angleUnit + angleTolerance) {
+
             strafe--;
+
         } else if (angleDifference <= -angleUnit + angleTolerance
-            && angleDifference >= -180.0F + angleUnit - angleTolerance) {
+                && angleDifference >= -180.0F + angleUnit - angleTolerance) {
+
             strafe++;
         }
 
         forward *= directionFactor;
         strafe *= directionFactor;
+
+        event.setForward(forward);
+        event.setStrafe(strafe);
     }
 
     private static float getDirection(float forward, float strafe) {
-        if (mc.player == null) return 0.0f;
         float yaw = mc.player.getYaw();
         boolean isMovingForward = forward > 0;
         boolean isMovingBack = forward < 0;
@@ -47,7 +58,6 @@ public class MoveFixUtil {
         boolean isMovingLeft = strafe < 0;
         boolean sideways = isMovingLeft || isMovingRight;
         boolean straight = isMovingForward || isMovingBack;
-
         if (forward != 0.0F || strafe != 0.0F) {
             if (isMovingBack && !sideways) {
                 return yaw + 180.0f;

@@ -1,10 +1,13 @@
 package com.griefkit.utils.world;
 
+import com.griefkit.mixin.ClientWorldAccessor;
 import com.griefkit.utils.entity.EntityUtil;
 import com.griefkit.utils.rotation.Rotation;
 import meteordevelopment.meteorclient.utils.player.ChatUtils;
 import net.minecraft.block.*;
 import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.network.PendingUpdateManager;
+import net.minecraft.client.network.SequencedPacketCreator;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.ExperienceOrbEntity;
 import net.minecraft.entity.ItemEntity;
@@ -345,7 +348,7 @@ public class BlockUtil {
             case EAST -> eyePositions.maxX < combined.maxX;
             case WEST -> eyePositions.minX > combined.minX;
             case UP -> eyePositions.maxY < combined.maxY;
-            case DOWN -> eyePositions.minY < combined.minY;
+            case DOWN -> eyePositions.minY > combined.minY;
         };
     }
 
@@ -398,7 +401,7 @@ public class BlockUtil {
         EntityUtil.placeSwingHand();
         BlockHitResult result = new BlockHitResult(directionVec, side, pos, false);
         if (packetPlace) {
-            mc.getNetworkHandler().sendPacket(new PlayerInteractBlockC2SPacket(Hand.MAIN_HAND, result, 0));
+            sendSequencedPacket(id -> new PlayerInteractBlockC2SPacket(Hand.MAIN_HAND, result, id));
         } else {
             mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND, result);
         }
@@ -439,7 +442,7 @@ public class BlockUtil {
         mc.player.swingHand(Hand.MAIN_HAND);
         BlockHitResult result = new BlockHitResult(directionVec, side, pos, false);
         if (packetPlace) {
-            mc.getNetworkHandler().sendPacket(new PlayerInteractBlockC2SPacket(Hand.MAIN_HAND, result, 0));
+            sendSequencedPacket(id -> new PlayerInteractBlockC2SPacket(Hand.MAIN_HAND, result, id));
         } else {
             mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND, result);
         }
@@ -479,5 +482,13 @@ public class BlockUtil {
             return true;
         }
         return false;
+    }
+
+    public static void sendSequencedPacket(SequencedPacketCreator packetCreator) {
+        if (mc.getNetworkHandler() == null || mc.world == null) return;
+        try (PendingUpdateManager pendingUpdateManager = ((ClientWorldAccessor) mc.world).griefkit$getPendingUpdateManager().incrementSequence()) {
+            int i = pendingUpdateManager.getSequence();
+            mc.getNetworkHandler().sendPacket(packetCreator.predict(i));
+        }
     }
 }

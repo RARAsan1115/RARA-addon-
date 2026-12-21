@@ -2,8 +2,9 @@
   "schemaVersion": 1,
   "id": "rarasan1115",
   "version": "${version}",
-  "name": "RARAsan1115",
+  "name": "RARA Addon",
   "description": "Suite of utilities for griefing, developed with 2b2t in mind.",
+  "license": "GPL-3.0-or-later",
   "authors": [
     "RARAsan1115"
   ],
@@ -19,7 +20,9 @@
   },
   "mixins": [
     "griefkit.mixins.json",
-    "hunterbuddy_port.mixins.json"
+    "hunterbuddy_port.mixins.json",
+    "trident.mixins.json",
+    "rara_modern.mixins.json"
   ],
   "accessWidener": "griefkit.accesswidener",
   "custom": {

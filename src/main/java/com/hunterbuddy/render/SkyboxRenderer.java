@@ -114,6 +114,8 @@ public final class SkyboxRenderer {
             color0.w = (float) Math.toRadians(module.blackHoleElevation());
             color1.w = (float) Math.toRadians(module.blackHoleTilt());
             color2.w = (float) module.blackHoleSize();
+        } else if (style == SkyboxStyle.END_NEBULA) {
+            color2.w = (float) module.endBlackHoleSize();
         }
 
         return new SkyboxUniforms.SkyData(

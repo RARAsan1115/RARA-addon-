@@ -1,8 +1,8 @@
 package com.griefkit.modules;
 
-import com.griefkit.GriefKit;
 import com.griefkit.utils.CompatUtils;
 import com.griefkit.utils.entity.InventoryUtil;
+import meteordevelopment.meteorclient.systems.modules.Categories;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.DoubleSetting;
@@ -76,7 +76,7 @@ public class MapPlacer extends Module {
     private UUID lastFrameAttempt;
 
     public MapPlacer() {
-        super(GriefKit.RARASAN1115, "MapPlacer", "Places item frames and maps, or fills nearby empty frames.");
+        super(Categories.Misc, "MapPlacer", "Places item frames and maps, or fills nearby empty frames.");
     }
 
     @Override

@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "package": "com.griefkit.mixin.trident",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "TridentClientPlayerEntityMixin",
+    "TridentEntityMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

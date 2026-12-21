@@ -91,7 +91,7 @@ public class Skybox extends Module {
     private final Setting<SkyboxStyle> endStyle = sgGeneral.add(new EnumSetting.Builder<SkyboxStyle>()
         .name("end-style")
         .description("The animated sky that replaces the End sky.")
-        .defaultValue(SkyboxStyle.NEBULA)
+        .defaultValue(SkyboxStyle.END_NEBULA)
         .visible(endSky::get)
         .build());
 
@@ -137,6 +137,20 @@ public class Skybox extends Module {
         new SettingColor(211, 186, 151), SkyboxStyle.MILKY_WAY);
     private final Setting<SettingColor> milkyWayDust = color("milky-way-dust", "Dark dust lanes across the galactic band.",
         new SettingColor(20, 18, 23), SkyboxStyle.MILKY_WAY);
+
+    private final Setting<SettingColor> endNebulaFirst = color("end-nebula-first", "Inner colour of the End nebula.",
+        new SettingColor(208, 132, 44), SkyboxStyle.END_NEBULA);
+    private final Setting<SettingColor> endNebulaSecond = color("end-nebula-second", "Outer colour of the End nebula.",
+        new SettingColor(32, 244, 184), SkyboxStyle.END_NEBULA);
+    private final Setting<SettingColor> endNebulaLight = color("end-nebula-light", "Colour of the black hole ring and glow.",
+        new SettingColor(255, 214, 165), SkyboxStyle.END_NEBULA);
+
+    private final Setting<Double> endBlackHoleSize = sgGeneral.add(new DoubleSetting.Builder()
+        .name("end-black-hole-size")
+        .description("Size of the End black hole.")
+        .defaultValue(1.0).min(0.25).max(2.0).sliderRange(0.25, 2.0)
+        .visible(() -> uses(SkyboxStyle.END_NEBULA))
+        .build());
 
     private final Setting<Boolean> followWorldTime = sgWorld.add(new BoolSetting.Builder()
         .name("follow-world-time")
@@ -191,6 +205,7 @@ public class Skybox extends Module {
             case DEEP_VOID -> new SettingColor[] {voidTop.get(), voidBottom.get(), voidBottom.get()};
             case BLACK_HOLE -> new SettingColor[] {blackHoleOuter.get(), blackHoleInner.get(), blackHolePhoton.get()};
             case MILKY_WAY -> new SettingColor[] {milkyWayStars.get(), milkyWayCore.get(), milkyWayDust.get()};
+            case END_NEBULA -> new SettingColor[] {endNebulaFirst.get(), endNebulaSecond.get(), endNebulaLight.get()};
         };
     }
 
@@ -220,6 +235,10 @@ public class Skybox extends Module {
 
     public double blackHoleSize() {
         return blackHoleSize.get();
+    }
+
+    public double endBlackHoleSize() {
+        return endBlackHoleSize.get();
     }
 
     public boolean keepCelestial() {

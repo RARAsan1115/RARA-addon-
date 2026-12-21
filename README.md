@@ -1,4 +1,4 @@
-﻿<p align="center">
+<p align="center">
   <img src="src/main/resources/assets/icon.png" width="140" alt="RARA Addon icon">
 </p>
 
@@ -13,7 +13,7 @@ Created by **RARAsan1115**.
 **Targets:** Minecraft **1.21.1** and **1.21.11**  
 **Requires:** Java 21, Fabric Loader and a Meteor Client build for the matching Minecraft version.
 
-> **1.21.11 only:** `shader`, `skybox`, `drone-camera` and `chunk-radar` are part of the HunterBuddy render port and are not included in the 1.21.1 jar. `chunk-radar` also requires Xaero's Minimap, Xaero's World Map and XaeroPlus.
+> **1.21.11 only:** `shader`, `skybox`, `drone-camera`, `chunk-radar`, `portal-skip-finder`, `raidar`, `builder`, `bomber`, `dungeon-assistant`, `scaffold`, `signbook`, `loot-lens`, the `loot-lens` HUD and the `Skipper` Xaero highlighter use 1.21.11-only APIs and are not included in the 1.21.1 jar. `chunk-radar` and `portal-skip-finder` also require Xaero's Minimap, Xaero's World Map and XaeroPlus.
 
 ## What it does
 
@@ -23,14 +23,15 @@ Created by **RARAsan1115**.
 - Portal, respawn-anchor and dropped-item ESP.
 - Elytra cosmetics and a cinematic drone camera.
 - Sign filling with Stardust-style per-line templates.
-- Inventory sorting, shulker dumping and kit restoration.
+- Inventory sorting, shulker dumping, kit restoration and Loot Lens container scanning with optional Autoopen.
+- Extruded shape building, auto TNT bombing, dungeon highlighting and writable-book filling.
 - A custom RARA GUI and several extra Meteor GUI themes.
 
 ## Categories and modules
 
 Only modules registered by `GriefKit` are listed below.
 
-### GriefKit (6)
+### GriefKit (7 on 1.21.11, 6 on 1.21.1)
 
 | Meteor name | Description |
 |---|---|
@@ -40,8 +41,9 @@ Only modules registered by `GriefKit` are listed below.
 | `highway-clogger` | Automates highway clogging with six selectable patterns, hole patching, optional Baritone auto-walk, auto-wither every N blocks, chest mining and highway rendering. |
 | `lazy-clogger` | The smart highway clogger: detects ring and diamond highways, generates patterns, air-places them, walks with Baritone, turns at junctions and triggers withers. Formerly HighwayGoonerV2. |
 | `Wither` | Builds a wither from your cursor or in front of you, with cursor search, elytra mode and a placement preview. |
+| `bomber` **1.21.11** | Ported from Tim's Detonova: automatically air-places and lights TNT beneath you, with flight-only mode, timer/packet placement, hotbar or inventory supply sourcing and low-supply alerts. |
 
-### RARASan1115 (13)
+### RARASan1115 (12)
 
 | Meteor name | Description |
 |---|---|
@@ -51,15 +53,12 @@ Only modules registered by `GriefKit` are listed below.
 | `anti-mace` | Detects enemies above you and places an obsidian cluster at max range to stop mace slams. |
 | `rekit` | Sorts your inventory, places and dumps shulkers, and restores a named kit automatically on container open or with a hotkey. |
 | `AutoEZ` | Sends configurable kill messages in public chat or as a whisper, with suffixes, small caps and on-pop messages. |
-| `PistonCrystal` | Piston-crystal aura with damage and self-damage checks, no-suicide, placement/break delays, mining, rotation, packet placement and rendering. |
-| `FakeFly` | Starts vanilla elytra flight and uses fireworks without mixins. Can pause while using items and swap rockets from the main inventory. |
-| `MapPlacer` | Places item frames and maps on clicked blocks, or fills nearby empty frames. |
-| `HachimiEffect` | Local cosmetic death effects: firework bursts, lightning and a hive effect for other players, optionally only for players you damaged. |
+| `PistonCrystal` | Full port of LeavesHack's PushCrystal: piston-crystal aura with damage and self-damage checks, no-suicide, placement/break delays, mining, packet placement and the complete LeavesHack Rotate system (silent server rotation, snap-back, move-fix movement, interaction-item yaw/pitch rewriting). Rendering uses OpenHachimi's `PlaceEcho` style placement echoes (white line/side, dark-red blocked faces, configurable easing, fade time, box mode and timeout) triggered by piston and crystal placements. |
 | `KekMine` | Grim-safe packet miner with silent/visible tool swap, double-break, auto-rebreak, durability protection and rendering. Based on Musheor. |
 | `kek-nuker` | Nukes blocks around you through KekMine, with shapes, layer/sort modes, whitelist/blacklist, liquid protection and optional pathfinding. Based on Musheor. |
 | `click-gui+` | Switches between the custom RARA GUI and Meteor's GUI, adds addon filtering and applies the RARA accent colour. |
 
-### Render (10 on 1.21.11, 6 on 1.21.1)
+### Render (14 on 1.21.11, 7 on 1.21.1)
 
 | Meteor name | Description |
 |---|---|
@@ -68,26 +67,57 @@ Only modules registered by `GriefKit` are listed below.
 | `portal-tracker` | Tracks and highlights nether portals, end portals, end gateways and respawn anchors. Glow or spectral outlines, frame highlighting, box or guardian beams, dynamic colours, auto-marking and scan controls. |
 | `portal-spawn-esp` | Client-side scan for where a nether portal could spawn around a target position, rendered as block ESP. |
 | `MobGearESP` | Highlights mobs carrying player-like gear, with optional enchant checks, distance fading, tracers and chat feedback. |
+| `HachimiEffect` | Local cosmetic death effects: firework bursts, lightning and a hive effect for other players, with independent target toggles for players (`target-players`) and mobs (`target-mobs`), optionally only for targets you damaged. |
 | `title-screen-tweaks` | Green splash text, rotating splash text and a 2b2t direct-connect button. Auto-enabled and runs in the background. |
 | `shader` **1.21.11** | Outline, glow and fill ESP for entities, portals, storage blocks and spawners, each with its own colour. |
-| `skybox` **1.21.11** | Animated shader skybox with Aurora, Nebula, Twilight, Storm Night, Deep Void, Black Hole and Milky Way styles, plus an optional End sky. |
+| `skybox` **1.21.11** | Animated shader skybox with Aurora, Nebula, Twilight, Storm Night, Deep Void, Black Hole, Milky Way and End Nebula styles, plus an optional End sky (default End style: End Nebula, ported from Solas Shader's End nebula and black hole). |
 | `drone-camera` **1.21.11** | Cinematic third-person camera that films your flight and picks its own shots. |
 | `chunk-radar` **1.21.11** | Follows the 1.12 trail from arriving chunks, fits a line through the hits, remembers trails and marks them on Xaero. Requires Xaero's Minimap, Xaero's World Map and XaeroPlus. |
+| `raidar` **1.21.11** | Ported from Tim's Raidar: finds and highlights stashes with advanced block scanning, custom Y limits, beam thresholds, chest minecarts, item frames and beds, with chat/sound notifications. |
+| `dungeon-assistant` **1.21.11** | Ported from Tim's Dungeon Assistant: scans dungeon chunks for spawners, chests, minecarts, misrotated deepslate and custom blocks, highlighting them with glow, spectral or pulse styles, beams and 2D/3D markers. |
+| `loot-lens` **1.21.11** | Ported from Tim's Loot Lens: highlights containers confirmed to hold shulkers or custom items using glow, spectral or pulse boxes and guardian-style beams. The `autoopen` setting automatically opens nearby chests, trapped chests, barrels and shulker boxes in `autoopen-range` (1-10 blocks) using the shared container opener, opening each container only once and skipping ender chests. |
 
 ### Other Meteor categories
 
 | Category | Meteor name | Description |
 |---|---|---|
+| World | `builder` **1.21.11** | Ported from Tim's Ringmaster: schematic pattern builder with only two shape types, **Penis** and **RARA**, plus layers, blueprint preview, rotation presets, pause-on-shift and auto-placement. Horizontal lays shapes flat on the ground; Vertical stands them upright ahead of your view (`vertical-distance`). The Penis pattern's middle shaft length is adjustable up to 5 blocks (`penis-length`). Placement uses OpenBep Printer's solver and air-place executor with `placement-mode` (Auto/AirPlace/Legit), `on-move` (Free/Pause/Sync), `range`, `rotation-hold`, `replace-cooldown` and `silent-place` (spoofed hotbar slot + silent aim, so the visible slot and camera never move). |
 | World | `washere` | Sign-editor filler with per-line modes: MCID, date, custom text, file line, username, timestamp, UUID, Base64, Hex, ROT13 and more. Keeps the four-line sign layout and can hide text with padding. |
+| World | `zenith-pearl` | Alerts a proxy account when health (including absorption) or carried totems drop below configurable thresholds. Two modes: Tell sends `/tell <tell-user> <message>`; Webhook posts the message (with an optional display name) to a Discord webhook URL. The message is customizable and supports `{hp}`, `{totems}` and `{player}` placeholders; alerts repeat every `cooldown` seconds while still below a threshold. |
 | World | `art-webhook` | Reports new banner patterns and filled maps in item frames to separate Discord webhooks, each with an optional rendered PNG. Banner patterns are deduplicated by base colour and layers; maps by dimension, frame position and map ID. Scan radius goes up to 320 chunks, limited by loaded chunks. |
+| World | `portal-skip-finder` **1.21.11** | Ported from Tim's Skipper: optimized trail investigator that classifies 1.12 and 1.19+ trail eras (chunk palette, liquid-new-chunks and XaeroPlus sync) and detects re-entry-exempt portal skips in the Nether. Renders portal-skip ghost portals, guardian beams, trail boxes and lava flow markers, with proximity alerts, configurable sound, a dismiss key and temporary Xaero waypoint pings. `sync-xaeroplus` and `xaero-map-coexistence` let XaeroPlus render natively without the Skipper highlighter overpainting it. Requires Xaero's Minimap, Xaero's World Map and XaeroPlus. |
 | Misc | `Greeter` | Sends configurable join and leave messages, publicly or by tell, optionally only for Meteor friends. |
+| Misc | `MapPlacer` | Places item frames and maps on clicked blocks, or fills nearby empty frames. |
+| Misc | `signbook` **1.21.11** | Ported from Tim's Manuscript: fills writable books with custom text, symbols and styling, with file presets, title pre-fill and an optional signing screen. |
 | Movement | `pig-fly` | Manages Pig/Strider dummy input and `VEHICLE_MOVE` timing for hover and climb profiles. |
+| Movement | `trident` | Rocketless Riptide elytra flight, ported 1:1 from OpenBep's `TridentFly`: silent rotation, smart/elytra/aimed push steering, hover, anti-float, setback recovery, fake-water Riptide bursts and chest-swap. The 1.21.11 jar gets the full port; the 1.21.1 jar keeps the lightweight fallback. |
+| Movement | `disabler` | Packet-based flight used by `MaceKill`. Drives the server-side position with its own movement packets, ignores gravity, optionally pulses against floating kicks and disables itself on setbacks. |
+| Movement | `scaffold` **1.21.11** | Ported from Tim's Groundwork and replaces Meteor's built-in Scaffold: dynamically places blocks under your feet to bridge gaps, scaffold and surround, with block lists, reach/place delays, silent swap, air-place, platform building and a surround mode for yourself or nearby players. |
+| Combat | `mace-kill` | Acquires the nearest target, climbs above it (through `disabler` when available), drops and attacks with the best hotbar mace. Ported from Christmas Gift's `MaceKill`. |
+
+### SpawnerFarm (5, 1.21.11 only)
+
+Ported from HunterBuddy 1.0.7's spawner-farm suite. Requires Baritone for the loader and Xaero's Minimap, Xaero's World Map and XaeroPlus for chunk-age checks and waypoints.
+
+| Meteor name | Description |
+|---|---|
+| `spawner-farm` | Spawner-farm autopilot: finds spawner rooms and shipwrecks, qualifies a site, loads its chunks, mines in, loots chests and moves on. Settings cover detection, qualification, walking chains, flight-module hand-off, sounds, logging and rendering. |
+| `spawner-farm-loader` | The AreaLoader from HunterBuddy: loads chunks toward a point, along a rectangle or by spiralling from the player. Used by `spawner-farm`, also useful with other stash finders or map-saving mods. |
+| `spawner-finder` | Stash finder with privacy-focused coordinate handling: scans loaded chunks for stash signatures and reports them by chat, waypoint and HUD without leaking coordinates. |
+| `spawner-farm-mine` | HunterBuddy's HMine: Grim-safe packet miner with silent/visible tool swap, double-break, auto-rebreak and durability protection. Driven by `spawner-farm` while clearing rooms and shafts. |
+| `spawner-farm-eat` | HunterBuddy's AutoEatSync: eats gap apples without pausing Baritone or elytra flight, avoiding rocket windows and attack swings, except at emergency health. |
 
 ## HUD elements
 
 | HUD name | Description |
 |---|---|
 | `ChunkRadar` | **1.21.11 only, requires Xaero's Minimap, Xaero's World Map and XaeroPlus.** Top-down view of the 1.12 trail the `chunk-radar` module is following. |
+| `SpawnerFarm` | **1.21.11 only.** Spawner-farm tally: spawners, chests, shulkers, rooms and the automaton's current state. |
+| `SpawnerRun` | **1.21.11 only.** The current farm step, in a choice of styles: scrolling console log, compact card, single line or timeline band. |
+| `SpawnerFarm Coverage` | **1.21.11 only.** `spawner-farm-loader` coverage map: flown legs, the current leg and planned turns, drawn with glass panels. |
+| `loot-lens` | **1.21.11 only.** Counts nearby double chests, shulker boxes and ender chests tracked by `loot-lens`, with warning/critical thresholds, inline or stacked layouts, optional item icons and independent show toggles. |
+| `gif` | **RARA GIFs group.** Animated GIF HUD ported from kawaii-addon, with `size`, `width`, `height`, `speed`, `random` and `gif` settings. Choices (exactly four): `America`, `Exploit` (renamed from Map) and `Render Exploit 1` / `Render Exploit 2` (converted from `renderexploit1.mp4` and `renderexploit2.mp4`). `speed` scales playback (0.1x to 5x) and `random` loops through all four GIFs in random order, switching to a different GIF after each full loop. |
+| Skipper Xaero highlighter | **1.21.11 only.** Chunk highlighter registered into Xaero's map by `portal-skip-finder` for 1.12/1.19+ trail eras, portal skips and trail lava (suppressed when XaeroPlus native rendering is in use). |
 
 ## GUI themes and features
 
@@ -123,8 +153,8 @@ You need:
 
 Optional:
 
-- **Baritone** — required only if you enable `auto-walk` in `highway-clogger` or `lazy-clogger`. Without Baritone, disable auto-walk and walk manually.
-- **Xaero's Minimap, Xaero's World Map and XaeroPlus** — required for `chunk-radar` and the `ChunkRadar` HUD on 1.21.11.
+- **Baritone** — required only if you enable `auto-walk` in `highway-clogger` or `lazy-clogger`, and required by the whole `SpawnerFarm` category on 1.21.11.
+- **Xaero's Minimap, Xaero's World Map and XaeroPlus** — required for `chunk-radar`, `portal-skip-finder`, the `ChunkRadar` HUD and the `SpawnerFarm` category on 1.21.11.
 
 ## Build
 
@@ -132,3 +162,22 @@ Java 21 is required. Use the included Gradle wrapper:
 
 ```powershell
 .\gradlew.bat build
+```
+
+## Credits
+
+This addon includes code ported from other open-source projects:
+
+- **LeavesHack** (GPL-3.0) - `PistonCrystal` (PushCrystal) and its Rotate system: `Rotation`, move-fix/keyboard/entity movement mixins, packet swing and sequenced placement helpers.
+- **OpenHachimi** - `PistonCrystal`'s `PlaceEcho`-style placement echo rendering (echo math and default colours/timings).
+- **OpenBep** - `builder` (Ringmaster) placement via the Printer placement solver, context simulation, air-place executor, placement rotation bridge and silent hotbar/aim spoofing.
+- **HunterBuddy 1.0.7** (GPL-3.0) — the `SpawnerFarm` category: `spawner-farm`, `spawner-farm-loader`, `spawner-finder`, `spawner-farm-mine`, `spawner-farm-eat` and the `SpawnerFarm`, `SpawnerRun` and `SpawnerFarm Coverage` HUDs.
+- **Tim** — `raidar` (Raidar), `builder` (Ringmaster), `bomber` (Detonova), `dungeon-assistant`, `scaffold` (Groundwork), `signbook` (Manuscript), `loot-lens` with its HUD and Autoopen, and the Skipper port inside `portal-skip-finder` with its Xaero highlighter.
+- **OpenBep's TridentFly** — the full `trident` port on 1.21.11.
+- **kawaii-addon** - the animated `gif` HUD element (with added playback speed and random shuffle mode); the bundled GIFs are user-supplied videos converted to GIF (`America`, `exploit`, `renderexploit1`, `renderexploit2`).
+- **Musheor** — `KekMine` and `kek-nuker`.
+- **Christmas Gift** — `MaceKill`.
+
+## Licence
+
+RARA Addon is distributed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE) for the full text. Because it contains GPL-3.0 code, the addon and any binaries built from it must stay GPL-3.0.

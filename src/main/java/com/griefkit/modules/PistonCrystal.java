@@ -14,6 +14,7 @@ import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.entity.DamageUtils;
 import meteordevelopment.meteorclient.utils.entity.EntityUtils;
 import meteordevelopment.meteorclient.utils.player.PlayerUtils;
+import meteordevelopment.meteorclient.utils.render.color.Color;
 import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.block.*;
@@ -26,6 +27,7 @@ import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class PistonCrystal extends Module {
     public static PistonCrystal INSTANCE;
@@ -148,35 +150,79 @@ public class PistonCrystal extends Module {
     );
     private final Setting<Boolean> render = sgRender.add(new BoolSetting.Builder()
         .name("Render")
-        .description("渲染")
+        .description("OpenHachimi PlaceEcho-style placement echoes.")
         .defaultValue(true)
         .build()
     );
-    private final Setting<ShapeMode> shapeMode = sgRender.add(new EnumSetting.Builder<ShapeMode>()
-        .name("ShapeMode")
-        .description("渲染模式")
+    private final Setting<Easing> easing = sgRender.add(new EnumSetting.Builder<Easing>()
+        .name("Easing")
+        .description("Easing of the fade/shrink animation.")
+        .defaultValue(Easing.LINEAR)
+        .build()
+    );
+    private final Setting<FadeShrinkMode> echoMode = sgRender.add(new EnumSetting.Builder<FadeShrinkMode>()
+        .name("Mode")
+        .description("Echo mode (Fade, Shrink or Both).")
+        .defaultValue(FadeShrinkMode.Fade)
+        .build()
+    );
+    private final Setting<Integer> fadeTime = sgRender.add(new IntSetting.Builder()
+        .name("Fade-Time")
+        .description("Time in ms to fade/shrink the placed block echo.")
+        .defaultValue(250)
+        .min(0)
+        .max(3000)
+        .sliderMax(3000)
+        .build()
+    );
+    private final Setting<Boolean> noFail = sgRender.add(new BoolSetting.Builder()
+        .name("NoFail")
+        .description("Do not wait for the server to confirm the placed block.")
+        .defaultValue(false)
+        .build()
+    );
+    private final Setting<Integer> timeOut = sgRender.add(new IntSetting.Builder()
+        .name("TimeOut")
+        .description("Time in ms to wait for the server to confirm the placed block.")
+        .defaultValue(500)
+        .min(0)
+        .max(3000)
+        .sliderMax(3000)
+        .visible(() -> !noFail.get())
+        .build()
+    );
+    private final Setting<ShapeMode> boxMode = sgRender.add(new EnumSetting.Builder<ShapeMode>()
+        .name("BoxMode")
+        .description("Box rendering mode of the placement echoes.")
         .defaultValue(ShapeMode.Both)
         .build()
     );
-    private final Setting<SettingColor> crystalColor = sgRender.add(new ColorSetting.Builder()
-        .name("CrystalColor")
-        .description("水晶位置颜色")
-        .defaultValue(new SettingColor(255, 0, 0, 80))
+    private final Setting<SettingColor> line = sgRender.add(new ColorSetting.Builder()
+        .name("Line")
+        .description("Outline color of the placement echo.")
+        .defaultValue(new SettingColor(255, 255, 255, 255))
         .build()
     );
-    private final Setting<SettingColor> pistonColor = sgRender.add(new ColorSetting.Builder()
-        .name("PistonColor")
-        .description("活塞位置颜色")
-        .defaultValue(new SettingColor(255, 255, 255, 80))
+    private final Setting<SettingColor> side = sgRender.add(new ColorSetting.Builder()
+        .name("Side")
+        .description("Fill color of the placement echo.")
+        .defaultValue(new SettingColor(255, 255, 255, 100))
         .build()
     );
-    private final Setting<SettingColor> redstoneColor = sgRender.add(new ColorSetting.Builder()
-        .name("RedstoneColor")
-        .description("红石位置颜色")
-        .defaultValue(new SettingColor(255, 100, 0, 80))
+    private final Setting<SettingColor> blockedLine = sgRender.add(new ColorSetting.Builder()
+        .name("BlockedLine")
+        .description("Outline color while waiting for the server response.")
+        .defaultValue(new SettingColor(160, 0, 0, 100))
+        .build()
+    );
+    private final Setting<SettingColor> blockedSide = sgRender.add(new ColorSetting.Builder()
+        .name("BlockedSide")
+        .description("Fill color while waiting for the server response.")
+        .defaultValue(new SettingColor(160, 0, 0, 100))
         .build()
     );
 
+    private final Map<BlockPos, PlaceEcho> echoes = new ConcurrentHashMap<>();
     private PlayerEntity target;
     private PlayerEntity lastTarget;
     private BlockPos lastBestPos;
@@ -205,6 +251,7 @@ public class PistonCrystal extends Module {
         lastPistonDirection = null;
         actionCooldown = 0;
         crystalBreakTimer.setMs(99999999);
+        echoes.clear();
     }
 
     @Override
@@ -216,6 +263,7 @@ public class PistonCrystal extends Module {
         pendingBreakPos = null;
         lastPiston = null;
         lastPistonDirection = null;
+        echoes.clear();
     }
 
     @Override
@@ -286,14 +334,61 @@ public class PistonCrystal extends Module {
 
     @EventHandler
     private void onRender(Render3DEvent event) {
-        if (!render.get() || currentPlan == null) return;
-        event.renderer.box(currentPlan.pos1(), crystalColor.get(), crystalColor.get(), shapeMode.get(), 0);
-        for (BlockPos pos : currentPlan.pistonPositions()) {
-            event.renderer.box(pos, pistonColor.get(), pistonColor.get(), shapeMode.get(), 0);
+        if (!render.get() || echoes.isEmpty() || mc.world == null) return;
+
+        long now = System.nanoTime();
+        Iterator<Map.Entry<BlockPos, PlaceEcho>> iterator = echoes.entrySet().iterator();
+        while (iterator.hasNext()) {
+            PlaceEcho echo = iterator.next().getValue();
+
+            // Mirrors OpenHachimi PlaceEcho + PlaceEchoBoxBlockPosHelper:
+            // while the block at the placed position is still air, draw the
+            // blocked (dark red) box and wait up to TimeOut for the server to
+            // confirm the placement.
+            if (!echo.placed) {
+                if (mc.world.isAir(echo.pos)) {
+                    event.renderer.box(echo.box, blockedSide.get(), blockedLine.get(), boxMode.get(), 0);
+                    if ((now - echo.startNs) / 1_000_000L >= timeOut.get()) {
+                        iterator.remove();
+                    }
+                    continue;
+                }
+                echo.placed = true;
+                echo.startNs = now;
+            }
+
+            double progress = (double) (now - echo.startNs) / 1_000_000.0 / Math.max(1, fadeTime.get());
+            if (progress >= 1.0) {
+                iterator.remove();
+                continue;
+            }
+
+            double eased = easing.get().apply(progress);
+            double alphaFactor = echoMode.get() == FadeShrinkMode.Fade || echoMode.get() == FadeShrinkMode.Both
+                ? 1.0 - eased : 1.0;
+            double shrink = echoMode.get() == FadeShrinkMode.Shrink || echoMode.get() == FadeShrinkMode.Both
+                ? eased : 0.0;
+
+            double inset = -shrink * 0.5;
+            Box box = echo.box.expand(inset, inset, inset);
+
+            SettingColor sideColor = side.get();
+            SettingColor lineColor = line.get();
+            event.renderer.box(
+                box,
+                new Color(sideColor.r, sideColor.g, sideColor.b, (int) (sideColor.a * alphaFactor)),
+                new Color(lineColor.r, lineColor.g, lineColor.b, (int) (lineColor.a * alphaFactor)),
+                boxMode.get(),
+                0
+            );
         }
-        for (BlockPos pos : currentPlan.redstonePositions()) {
-            event.renderer.box(pos, redstoneColor.get(), redstoneColor.get(), shapeMode.get(), 0);
-        }
+    }
+
+    private void addEcho(BlockPos pos) {
+        if (!render.get() || pos == null) return;
+        BlockPos immutable = pos.toImmutable();
+        PlaceEcho echo = new PlaceEcho(immutable, noFail.get());
+        echoes.put(immutable, echo);
     }
 
     private CrystalPushPlan findPlan(PlayerEntity target) {
@@ -463,6 +558,7 @@ public class PistonCrystal extends Module {
             }
         }
         BlockUtil.placeBlock(placement.pos(), side, false, packetPlace.get());
+        addEcho(placement.pos());
         if (rotate.get()) Rotation.snapBack();
         swapBack(slot, oldSlot);
         return true;
@@ -487,6 +583,7 @@ public class PistonCrystal extends Module {
         int oldSlot = com.griefkit.utils.CompatUtils.getSelectedSlot(mc.player.getInventory());
         swap(slot, oldSlot);
         BlockUtil.clickBlock(pos.down(), side, rotate.get());
+        addEcho(pos);
         swapBack(slot, oldSlot);
         return true;
     }
@@ -578,6 +675,241 @@ public class PistonCrystal extends Module {
     private static final Direction[] HORIZONTAL_DIRECTIONS = {
         Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST
     };
+
+    private static final class PlaceEcho {
+        final BlockPos pos;
+        final Box box;
+        long startNs;
+        boolean placed;
+
+        PlaceEcho(BlockPos pos, boolean noFail) {
+            this.pos = pos;
+            this.box = new Box(pos);
+            this.startNs = System.nanoTime();
+            this.placed = noFail;
+        }
+    }
+
+    public enum FadeShrinkMode {
+        Fade,
+        Shrink,
+        Both
+    }
+
+    public enum Easing {
+        LINEAR {
+            @Override
+            public double apply(double t) {
+                return t;
+            }
+        },
+        SINE_IN {
+            @Override
+            public double apply(double t) {
+                return 1.0 - Math.cos(t * Math.PI / 2.0);
+            }
+        },
+        SINE_OUT {
+            @Override
+            public double apply(double t) {
+                return Math.sin(t * Math.PI / 2.0);
+            }
+        },
+        SINE_IN_OUT {
+            @Override
+            public double apply(double t) {
+                return -(Math.cos(Math.PI * t) - 1.0) / 2.0;
+            }
+        },
+        CUBIC_IN {
+            @Override
+            public double apply(double t) {
+                return Math.pow(t, 3.0);
+            }
+        },
+        CUBIC_OUT {
+            @Override
+            public double apply(double t) {
+                return 1.0 - Math.pow(1.0 - t, 3.0);
+            }
+        },
+        CUBIC_IN_OUT {
+            @Override
+            public double apply(double t) {
+                return t < 0.5 ? 4.0 * Math.pow(t, 3.0) : 1.0 - Math.pow(-2.0 * t + 2.0, 3.0) / 2.0;
+            }
+        },
+        QUAD_IN {
+            @Override
+            public double apply(double t) {
+                return Math.pow(t, 2.0);
+            }
+        },
+        QUAD_OUT {
+            @Override
+            public double apply(double t) {
+                return 1.0 - (1.0 - t) * (1.0 - t);
+            }
+        },
+        QUAD_IN_OUT {
+            @Override
+            public double apply(double t) {
+                return t < 0.5 ? 8.0 * Math.pow(t, 4.0) : 1.0 - Math.pow(-2.0 * t + 2.0, 4.0) / 2.0;
+            }
+        },
+        QUART_IN {
+            @Override
+            public double apply(double t) {
+                return Math.pow(t, 4.0);
+            }
+        },
+        QUART_OUT {
+            @Override
+            public double apply(double t) {
+                return 1.0 - Math.pow(1.0 - t, 4.0);
+            }
+        },
+        QUART_IN_OUT {
+            @Override
+            public double apply(double t) {
+                return t < 0.5 ? 8.0 * Math.pow(t, 4.0) : 1.0 - Math.pow(-2.0 * t + 2.0, 4.0) / 2.0;
+            }
+        },
+        QUINT_IN {
+            @Override
+            public double apply(double t) {
+                return Math.pow(t, 5.0);
+            }
+        },
+        QUINT_OUT {
+            @Override
+            public double apply(double t) {
+                return 1.0 - Math.pow(1.0 - t, 5.0);
+            }
+        },
+        QUINT_IN_OUT {
+            @Override
+            public double apply(double t) {
+                return t < 0.5 ? 16.0 * Math.pow(t, 5.0) : 1.0 - Math.pow(-2.0 * t + 2.0, 5.0) / 2.0;
+            }
+        },
+        CIRC_IN {
+            @Override
+            public double apply(double t) {
+                return 1.0 - Math.sqrt(1.0 - Math.pow(t, 2.0));
+            }
+        },
+        CIRC_OUT {
+            @Override
+            public double apply(double t) {
+                return Math.sqrt(1.0 - Math.pow(t - 1.0, 2.0));
+            }
+        },
+        CIRC_IN_OUT {
+            @Override
+            public double apply(double t) {
+                return t < 0.5
+                    ? (1.0 - Math.sqrt(1.0 - Math.pow(2.0 * t, 2.0))) / 2.0
+                    : (Math.sqrt(1.0 - Math.pow(-2.0 * t + 2.0, 2.0)) + 1.0) / 2.0;
+            }
+        },
+        EXPO_IN_OUT {
+            @Override
+            public double apply(double t) {
+                if (t == 0.0) return 0.0;
+                if (t == 1.0) return 1.0;
+                return t < 0.5
+                    ? Math.pow(2.0, 20.0 * t - 10.0) / 2.0
+                    : (2.0 - Math.pow(2.0, -20.0 * t + 10.0)) / 2.0;
+            }
+        },
+        ELASTIC_IN {
+            @Override
+            public double apply(double t) {
+                if (t == 0.0) return 0.0;
+                if (t == 1.0) return 1.0;
+                return -Math.pow(2.0, 10.0 * t - 10.0) * Math.sin((t * 10.0 - 10.75) * (Math.PI * 2.0 / 3.0));
+            }
+        },
+        ELASTIC_OUT {
+            @Override
+            public double apply(double t) {
+                if (t == 0.0) return 0.0;
+                if (t == 1.0) return 1.0;
+                return Math.pow(2.0, -10.0 * t) * Math.sin((t * 10.0 - 0.75) * (Math.PI * 2.0 / 3.0)) + 1.0;
+            }
+        },
+        ELASTIC_IN_OUT {
+            @Override
+            public double apply(double t) {
+                if (t == 0.0) return 0.0;
+                if (t == 1.0) return 1.0;
+                double s = Math.sin((20.0 * t - 11.125) * (Math.PI * 4.0 / 9.0));
+                return t < 0.5
+                    ? -(Math.pow(2.0, 20.0 * t - 10.0) * s) / 2.0
+                    : Math.pow(2.0, -20.0 * t + 10.0) * s / 2.0 + 1.0;
+            }
+        },
+        BACK_IN {
+            @Override
+            public double apply(double t) {
+                return 2.70158 * Math.pow(t, 3.0) - 1.70158 * t * t;
+            }
+        },
+        BACK_OUT {
+            @Override
+            public double apply(double t) {
+                double c = 1.70158 + 1.0;
+                return 1.0 + c * Math.pow(t - 1.0, 3.0) + 1.70158 * Math.pow(t - 1.0, 2.0);
+            }
+        },
+        BACK_IN_OUT {
+            @Override
+            public double apply(double t) {
+                return t < 0.5
+                    ? Math.pow(2.0 * t, 2.0) * (7.189819 * t - 2.5949095) / 2.0
+                    : (Math.pow(2.0 * t - 2.0, 2.0) * (3.5949095 * (t * 2.0 - 2.0) + 2.5949095) + 2.0) / 2.0;
+            }
+        },
+        BOUNCE_IN {
+            @Override
+            public double apply(double t) {
+                return 1.0 - bounce(1.0 - t);
+            }
+        },
+        BOUNCE_OUT {
+            @Override
+            public double apply(double t) {
+                return bounce(t);
+            }
+        },
+        BOUNCE_IN_OUT {
+            @Override
+            public double apply(double t) {
+                return t < 0.5
+                    ? (1.0 - bounce(1.0 - 2.0 * t)) / 2.0
+                    : (1.0 + bounce(2.0 * t - 1.0)) / 2.0;
+            }
+        };
+
+        public abstract double apply(double t);
+
+        private static double bounce(double d) {
+            if (d < 1.0 / 2.75) {
+                return 7.5625 * d * d;
+            }
+            if (d < 2.0 / 2.75) {
+                d -= 1.5 / 2.75;
+                return 7.5625 * d * d + 0.75;
+            }
+            if (d < 2.5 / 2.75) {
+                d -= 2.25 / 2.75;
+                return 7.5625 * d * d + 0.9375;
+            }
+            d -= 2.625 / 2.75;
+            return 7.5625 * d * d + 0.984375;
+        }
+    }
 
     public enum BlockKind {
         PISTON,

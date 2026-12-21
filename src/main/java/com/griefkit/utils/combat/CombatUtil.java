@@ -84,8 +84,13 @@ public class CombatUtil {
         if (usingPause && mc.player.isUsingItem())
             return;
         if (crystal != null) {
-            Rotation.snapAt(new Vec3d(crystal.getX(), crystal.getY() + 0.25, crystal.getZ()));
+            if (rotate) Rotation.snapAt(new Vec3d(crystal.getX(), crystal.getY() + 0.25, crystal.getZ()));
             mc.interactionManager.attackEntity(mc.player, crystal);
+            //? if >=1.21.11 {
+            mc.player.resetTicksSinceLastAttack();
+            //?} else {
+            /*mc.player.resetLastAttackedTicks();
+            *///?}
             EntityUtil.attackSwingHand();
             if (rotate) {
                 Rotation.snapBack();

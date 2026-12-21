@@ -37,10 +37,15 @@ public class InventoryUtil {
     static int lastSlot = -1;
     public static int serverSlot = 0;
     static int lastSelect = -1;
+    public static boolean noBadPackets = true;
+    public static boolean clientSwitch = true;
 
     @EventHandler
     public void onPacketSend(PacketEvent.Send event) {
         if (event.packet instanceof UpdateSelectedSlotC2SPacket packet) {
+            if (noBadPackets && packet.getSelectedSlot() == serverSlot) {
+                event.cancel();
+            }
             serverSlot = packet.getSelectedSlot();
         }
     }
@@ -129,7 +134,7 @@ public class InventoryUtil {
     }
 
     public static void switchToSlot(int slot) {
-        com.griefkit.utils.CompatUtils.setSelectedSlot(mc.player.getInventory(), slot);
+        if (clientSwitch) com.griefkit.utils.CompatUtils.setSelectedSlot(mc.player.getInventory(), slot);
         sendPacket(new UpdateSelectedSlotC2SPacket(slot));
     }
 

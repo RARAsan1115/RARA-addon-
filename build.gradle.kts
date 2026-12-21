@@ -46,7 +46,57 @@ if (!modernRender) {
         exclude("com/hunterbuddy/hud/ChunkRadarHud.java")
         exclude("com/hunterbuddy/hud/HudEditing.java")
         exclude("com/hunterbuddy/util/**")
+        // SpawnerDetector / StashFinder ports need Baritone + Xaero/XaeroPlus and
+        // the 1.21.11-only HUD glass renderer, so they are modern-only.
+        exclude("com/hunterbuddy/modules/SpawnerDetector.java")
+        exclude("com/hunterbuddy/modules/StashFinder.java")
+        exclude("com/hunterbuddy/modules/regear/**")
+        exclude("com/hunterbuddy/modules/stash/**")
+        exclude("com/hunterbuddy/pet/**")
+        exclude("com/hunterbuddy/hud/SpawnerFarmHud.java")
+        exclude("com/hunterbuddy/hud/SpawnerRunHud.java")
+        exclude("com/hunterbuddy/hud/SpiralCoverageHud.java")
+        exclude("com/hunterbuddy/hud/glass/**")
+        // Support modules and compat shims that only exist for the SpawnerFarm port.
+        exclude("com/hunterbuddy/hud/toast/**")
+        exclude("com/hunterbuddy/modules/HMine.java")
+        exclude("com/hunterbuddy/modules/AutoEatSync.java")
+        exclude("com/hunterbuddy/modules/ElytraBounce.java")
+        exclude("com/hunterbuddy/modules/mine/**")
+        // Reads Xaero/XaeroPlus classes directly; only built for 1.21.11.
+        exclude("com/griefkit/modules/PortalSkipFinder.java")
+        // Latest Tim ports (Raidar/Builder, Ringmaster, Detonova/Bomber,
+        // Dungeon Assistant, Groundwork/Scaffold, Manuscript/SignBook,
+        // Loot Lens + its support classes) use 1.21.11-only APIs.
+        exclude("com/griefkit/modules/Raidar.java")
+        exclude("com/griefkit/modules/Ringmaster.java")
+        exclude("com/griefkit/modules/Detonova.java")
+        exclude("com/griefkit/modules/DungeonAssistant.java")
+        exclude("com/griefkit/modules/Groundwork.java")
+        exclude("com/griefkit/modules/GroundworkScaffoldCompat.java")
+        exclude("com/griefkit/modules/Manuscript.java")
+        exclude("com/griefkit/modules/ManuscriptScreenCompat.java")
+        exclude("com/griefkit/modules/LootLens.java")
+        exclude("com/griefkit/utils/placement/**")
+        exclude("com/griefkit/render/**")
+        exclude("com/griefkit/hud/**")
+        exclude("com/griefkit/mixin/timport/**")
+        exclude("com/griefkit/utils/GlowingRegistry.java")
+        exclude("com/griefkit/utils/MinecraftCompat.java")
+        exclude("com/griefkit/utils/MinecraftCompatCamera.java")
+        exclude("com/griefkit/utils/XaeroMinimapWaypoints.java")
+        exclude("com/griefkit/utils/DetonovaInventorySlots.java")
+        exclude("com/griefkit/utils/DetonovaSupplyAlerts.java")
+        exclude("com/griefkit/utils/Hotbar.java")
+        // The full 1:1 trident port uses 1.21.11-only APIs and mixins.
+        exclude("com/griefkit/modules/trident/**")
+        exclude("com/griefkit/mixin/trident/**")
     }
+}
+
+if (modernRender) {
+    // On 1.21.11 the complete trident port replaces the older simplified one.
+    sourceSets["main"].java.exclude("com/griefkit/modules/Trident.java")
 }
 
 base {
@@ -77,12 +127,28 @@ dependencies {
     implementation("net.java.dev.jna:jna-platform:5.15.0")
     include("net.java.dev.jna:jna:5.15.0")
     include("net.java.dev.jna:jna-platform:5.15.0")
+    // GIF decoder used by the kawaii-addon GIF HUD port, plus its runtime dependencies.
+    implementation("com.ibasco.gifreader:gif-reader:1.1.0")
+    include("com.ibasco.gifreader:gif-reader:1.1.0")
+    implementation("org.apache.commons:commons-compress:1.20")
+    include("org.apache.commons:commons-compress:1.20")
+    implementation("org.apiguardian:apiguardian-api:1.1.1")
+    include("org.apiguardian:apiguardian-api:1.1.1")
     if (mcVersion.startsWith("1.21.11")) {
-        compileOnly(files(
-            rootProject.file("libs/LambdaEvents-2.4.2.jar"),
-            rootProject.file("libs/XaeroPlus-2.33.1+fabric-1.21.11-WM1.41.2-MM26.1.4.jar"),
+        // Baritone API for the SpawnerFarm port (AreaLoader pathing + SpawnerDetector
+        // shaft/exit states). Runtime requires a Baritone build (Meteor's fork).
+        modCompileOnly("meteordevelopment:baritone:1.21.11-SNAPSHOT")
+        // Xaero's own mods are remapped by Loom so their Minecraft-typed
+        // methods (MapBlock#getState, ...) are usable from Yarn-named source.
+        modCompileOnly(files(
             rootProject.file("libs/xaerominimap-fabric-1.21.11-26.1.4.jar"),
             rootProject.file("libs/xaeroworldmap-fabric-1.21.11-1.41.2.jar")
+        ))
+        // XaeroPlus was built with a newer Loom, so it stays a raw compile
+        // dependency; only its own (non-Minecraft-typed) API is used.
+        compileOnly(files(
+            rootProject.file("libs/LambdaEvents-2.4.2.jar"),
+            rootProject.file("libs/XaeroPlus-2.33.1+fabric-1.21.11-WM1.41.2-MM26.1.4.jar")
         ))
     }
 }
@@ -98,6 +164,8 @@ tasks {
             exclude("assets/hunterbuddy/shaders/**")
             exclude("assets/hunterbuddy/textures/radar/**")
             exclude("hunterbuddy_port.mixins.json")
+            exclude("trident.mixins.json")
+            exclude("rara_modern.mixins.json")
             exclude("assets/minecraft/shaders/core/rendertype_outline.fsh")
         }
 
@@ -113,7 +181,12 @@ tasks {
                 val modJson = layout.buildDirectory.file("resources/main/fabric.mod.json").get().asFile
                 if (modJson.exists()) {
                     val text = modJson.readText()
-                    modJson.writeText(text.replace(",\n    \"hunterbuddy_port.mixins.json\"", ""))
+                    modJson.writeText(
+                        text
+                            .replace(",\n    \"hunterbuddy_port.mixins.json\"", "")
+                            .replace(",\n    \"trident.mixins.json\"", "")
+                            .replace(",\n    \"rara_modern.mixins.json\"", "")
+                    )
                 }
             }
         }

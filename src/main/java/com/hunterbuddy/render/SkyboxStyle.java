@@ -7,7 +7,8 @@ public enum SkyboxStyle {
     STORM_NIGHT(3, "Storm Night"),
     DEEP_VOID(4, "Deep Void"),
     BLACK_HOLE(5, "Black Hole"),
-    MILKY_WAY(6, "Milky Way");
+    MILKY_WAY(6, "Milky Way"),
+    END_NEBULA(7, "End Nebula");
 
     private final int shaderId;
     private final String displayName;

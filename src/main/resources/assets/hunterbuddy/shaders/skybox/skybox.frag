@@ -401,6 +401,68 @@ vec3 milkyWay(vec3 dir, float t) {
     return mix(daySky(dir), col, night);
 }
 
+float endSpiralWarp(vec2 coord, float t) {
+    float whirl = -15.0;
+    float arms = 15.0;
+    coord = vec2(atan(coord.y, coord.x) + t * 0.1, sqrt(coord.x * coord.x + coord.y * coord.y));
+    float center = pow(max(1.0 - coord.y, 0.0), 8.0) * 24.0;
+    float spiral = sin((coord.x + sqrt(max(coord.y, 0.0)) * whirl) * arms) + center - coord.y;
+    return clamp(spiral * 0.025, 0.0, 1.0);
+}
+
+void endNebulaNoise(vec2 coord, out float mixer, out float noise) {
+    mixer = valueNoise2(coord * 0.25 + 11.0);
+    noise = valueNoise2(coord * 0.50 + 3.0) * mixer * valueNoise2(coord * 0.125 + 7.0);
+    noise *= 2.0 + noise * 20.0;
+}
+
+vec3 endNebula(vec3 dir, float t) {
+    vec3 axis = normalize(vec3(0.30, 0.14, -0.94));
+    float size = max(Color2.w, 0.25);
+    float alignment = clamp(dot(dir, axis), 0.0, 1.0);
+    float omega = acos(alignment);
+    float absUp = abs(dir.y);
+    float sqrtUp = sqrt(absUp);
+
+    vec2 sphere = dir.xz / (abs(dir.y) + 1.0);
+    vec2 holeCoord = sphere - axis.xz / (axis.y + 1.0);
+
+    float hole = pow(max(alignment, 1e-4), 128.0 * size);
+    float gravityLens = hole;
+    float warping = endSpiralWarp(holeCoord, t);
+    holeCoord.x *= 0.75 - absUp * 0.25;
+    holeCoord.y *= 5.0;
+    holeCoord.y += holeCoord.x * holeCoord.x * 2.25 * sqrtUp;
+
+    vec2 nebulaCoord = sphere + warping * gravityLens * 1.6;
+    float mixer;
+    float noise;
+    endNebulaNoise(nebulaCoord, mixer, noise);
+    mixer = mixer * mixer * mixer * 4.5;
+
+    float visibility = 0.18 + 0.82 * alignment * alignment;
+    vec3 nebula = mix(Color0.rgb, Color1.rgb, clamp(mixer, 0.0, 1.0)) * noise * noise * visibility;
+    nebula *= length(nebula) * 3.0;
+
+    float holeShadow = 1.0 - smoothstep(0.085 * size, 0.115 * size, omega);
+    float ringOffset = (omega - 0.108 * size) / (0.012 * size);
+    float photonRing = exp(-ringOffset * ringOffset);
+
+    float torus = max(1.0 - length(holeCoord), 0.0);
+    torus = pow(pow(torus * torus, 1.0 + (180.0 - 8.0) / 8.0 * (0.5 + 0.5 * sqrtUp)), sqrt(size) * 1.5);
+
+    float holeNoise = valueNoise2(holeCoord * 2.0 + vec2(t * 0.05, 0.0));
+
+    vec3 col = mix(vec3(0.010, 0.008, 0.022), vec3(0.002, 0.004, 0.010), smoothstep(-0.2, 0.9, dir.y));
+    col += nebula;
+    col += Color2.rgb * photonRing * 1.1 * (1.0 - holeShadow * 0.5);
+    col *= 1.0 - holeShadow;
+    col += mix(Color2.rgb * 1.4, vec3(2.0 + torus * 6.0), pow(max(torus, 1e-5), 0.33))
+        * torus * pow(max(1.0 - torus * 0.65, 0.0), 2.0) * holeNoise * 0.22;
+    col += starField(dir, Misc.z * 2.2, t * 0.5) * (1.0 - holeShadow);
+    return mix(daySky(dir), col, nightFactor());
+}
+
 void main() {
     vec4 farPoint = InvViewProj * vec4(v_Ndc, 0.5, 1.0);
     vec3 dir = normalize(farPoint.xyz / farPoint.w);
@@ -414,7 +476,8 @@ void main() {
     else if (style == 3) col = stormNight(dir, t);
     else if (style == 4) col = deepVoid(dir, t);
     else if (style == 5) col = blackHole(dir, t);
-    else col = milkyWay(dir, t);
+    else if (style == 6) col = milkyWay(dir, t);
+    else col = endNebula(dir, t);
 
     col *= Params.z;
     col *= 1.0 - 0.55 * Misc.y;

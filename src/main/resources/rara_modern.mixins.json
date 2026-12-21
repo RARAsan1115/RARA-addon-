@@ -1,0 +1,17 @@
+{
+  "required": false,
+  "package": "com.griefkit.mixin.timport",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "BookEditScreenAccessor",
+    "BookEditScreenModernAccessor",
+    "BookSigningScreenAccessor",
+    "EntityGlowingMixin",
+    "EntityGlowingColorMixin",
+    "HighlighterRegistryMixin",
+    "ModulesScaffoldCompatMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

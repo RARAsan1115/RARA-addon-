@@ -8,7 +8,12 @@
     "SignEditScreenAccessor",
     "CategoryAccessor",
     "TitleScreenMixin",
-    "SplashTextMixin"
+    "SplashTextMixin",
+    "RotationClientPlayerEntityMixin",
+    "RotationEntityMixin",
+    "RotationLivingEntityMixin",
+    "RotationKeyboardInputMixin",
+    "PlayerInteractItemC2SPacketAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

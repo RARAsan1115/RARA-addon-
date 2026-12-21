@@ -1,6 +1,5 @@
 package com.griefkit.modules;
 
-import com.griefkit.GriefKit;
 import meteordevelopment.meteorclient.events.entity.EntityRemovedEvent;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.events.render.Render3DEvent;
@@ -13,6 +12,7 @@ import meteordevelopment.meteorclient.settings.DoubleSetting;
 import meteordevelopment.meteorclient.settings.IntSetting;
 import meteordevelopment.meteorclient.settings.Setting;
 import meteordevelopment.meteorclient.settings.SettingGroup;
+import meteordevelopment.meteorclient.systems.modules.Categories;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.orbit.EventHandler;
@@ -20,6 +20,8 @@ import net.minecraft.client.particle.FireworksSparkParticle;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LightningEntity;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.network.packet.s2c.play.EntityDamageS2CPacket;
 import net.minecraft.network.packet.s2c.play.EntityStatusS2CPacket;
@@ -53,7 +55,21 @@ public class HachimiEffect extends Module {
 
     private final Setting<Boolean> onlyAttacked = sgGeneral.add(new BoolSetting.Builder()
         .name("only-attacked")
-        .description("Only shows effects for players damaged by you in the last five seconds.")
+        .description("Only shows effects for targeted players or mobs damaged by you in the last five seconds.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> targetPlayers = sgGeneral.add(new BoolSetting.Builder()
+        .name("target-players")
+        .description("Show death effects for players.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> targetMobs = sgGeneral.add(new BoolSetting.Builder()
+        .name("target-mobs")
+        .description("Show death effects for mobs.")
         .defaultValue(true)
         .build()
     );
@@ -136,12 +152,12 @@ public class HachimiEffect extends Module {
     private final Map<UUID, Long> damagedByUs = new HashMap<>();
     private final Map<UUID, Long> handledDeaths = new HashMap<>();
     private final List<DeathEffect> deathEffects = new ArrayList<>();
-    private final Set<UUID> deadPlayers = new HashSet<>();
+    private final Set<UUID> deadTargets = new HashSet<>();
 
     private record DeathEffect(Vec3d position, long createdAt, long durationMs, SettingColor color) {}
 
     public HachimiEffect() {
-        super(GriefKit.RARASAN1115, "HachimiEffect", "Adds local visual effects when a player dies.");
+        super(Categories.Render, "HachimiEffect", "Adds local visual effects when a targeted player or mob dies.");
     }
 
     @Override
@@ -161,27 +177,27 @@ public class HachimiEffect extends Module {
             if (packet instanceof EntityDamageS2CPacket damagePacket
                 && damagePacket.sourceCauseId() == mc.player.getId()) {
                 Entity damaged = world.getEntityById(damagePacket.entityId());
-                if (damaged instanceof PlayerEntity player && player != mc.player) {
-                    damagedByUs.put(player.getUuid(), System.currentTimeMillis());
+                if (damaged instanceof LivingEntity living && living != mc.player) {
+                    damagedByUs.put(living.getUuid(), System.currentTimeMillis());
                 }
             }
 
             if (packet instanceof EntityStatusS2CPacket statusPacket && statusPacket.getStatus() == 3) {
                 Entity entity = statusPacket.getEntity(world);
-                if (entity instanceof PlayerEntity player) onPlayerDeath(player);
+                if (entity instanceof LivingEntity living) onEntityDeath(living);
             }
         });
     }
 
     @EventHandler
     private void onEntityRemoved(EntityRemovedEvent event) {
-        if (!(event.entity instanceof PlayerEntity player)) return;
+        if (!(event.entity instanceof LivingEntity living)) return;
 
         var world = mc.world;
         mc.execute(() -> {
             if (isActive() && mc.world == world && mc.player != null
-                && (player.isDead() || player.getHealth() <= 0.0f)) {
-                onPlayerDeath(player);
+                && (living.isDead() || living.getHealth() <= 0.0f)) {
+                onEntityDeath(living);
             }
         });
     }
@@ -199,15 +215,24 @@ public class HachimiEffect extends Module {
         deathEffects.removeIf(effect -> now - effect.createdAt() >= effect.durationMs());
 
         for (Entity entity : mc.world.getEntities()) {
-            if (!(entity instanceof PlayerEntity player)) continue;
+            if (!(entity instanceof LivingEntity living)) continue;
 
-            UUID uuid = player.getUuid();
-            if (player.isDead()) {
-                if (deadPlayers.add(uuid)) onPlayerDeath(player);
+            UUID uuid = living.getUuid();
+            if (!isTarget(living)) {
+                deadTargets.remove(uuid);
+                continue;
+            }
+            if (living.isDead()) {
+                if (deadTargets.add(uuid)) onEntityDeath(living);
             } else {
-                deadPlayers.remove(uuid);
+                deadTargets.remove(uuid);
             }
         }
+    }
+
+    private boolean isTarget(LivingEntity entity) {
+        if (entity instanceof PlayerEntity) return targetPlayers.get();
+        return targetMobs.get() && entity instanceof MobEntity;
     }
 
     @EventHandler
@@ -237,21 +262,22 @@ public class HachimiEffect extends Module {
         }
     }
 
-    private void onPlayerDeath(PlayerEntity player) {
+    private void onEntityDeath(LivingEntity entity) {
         if (mc.player == null || mc.world == null) return;
-        if (ignoreSelf.get() && player == mc.player) return;
+        if (!isTarget(entity)) return;
+        if (ignoreSelf.get() && entity == mc.player) return;
 
         long now = System.currentTimeMillis();
-        Long previousDeath = handledDeaths.get(player.getUuid());
+        Long previousDeath = handledDeaths.get(entity.getUuid());
         if (previousDeath != null && now - previousDeath < DEATH_DEDUPE_MS) return;
 
         if (onlyAttacked.get()) {
-            Long lastDamage = damagedByUs.get(player.getUuid());
+            Long lastDamage = damagedByUs.get(entity.getUuid());
             if (lastDamage == null || now - lastDamage > ATTACK_WINDOW_MS) return;
         }
 
-        handledDeaths.put(player.getUuid(), now);
-        Vec3d position = new Vec3d(player.getX(), player.getY(), player.getZ());
+        handledDeaths.put(entity.getUuid(), now);
+        Vec3d position = new Vec3d(entity.getX(), entity.getY(), entity.getZ());
 
         if (firework.get()) spawnFireworkBurst(position);
         if (lightning.get()) spawnCosmeticLightning(position);
@@ -301,6 +327,6 @@ public class HachimiEffect extends Module {
         damagedByUs.clear();
         handledDeaths.clear();
         deathEffects.clear();
-        deadPlayers.clear();
+        deadTargets.clear();
     }
 }
