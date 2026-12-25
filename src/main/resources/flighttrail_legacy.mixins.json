@@ -1,0 +1,11 @@
+{
+  "required": false,
+  "package": "com.griefkit.mixin.legacy",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "FlightTrailWingTipCaptureMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

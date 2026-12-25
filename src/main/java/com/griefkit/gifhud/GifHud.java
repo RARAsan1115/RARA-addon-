@@ -26,7 +26,7 @@ import java.util.Random;
 
 /**
  * Animated GIF HUD element ported from kawaii-addon.
- * Plays the four bundled GIFs (America, exploit, renderexploit1, renderexploit2)
+ * Plays the four bundled GIFs (America, Exploit, Phoenix, Radar)
  * with adjustable playback speed and an optional random shuffle mode.
  */
 public class GifHud extends HudElement {
@@ -43,8 +43,8 @@ public class GifHud extends HudElement {
     public enum GifChoice {
         AMERICA("america.gif", "America"),
         EXPLOIT("exploit.gif", "Exploit"),
-        RENDER_EXPLOIT_1("renderexploit1.gif", "Render Exploit 1"),
-        RENDER_EXPLOIT_2("renderexploit2.gif", "Render Exploit 2");
+        PHOENIX("frat-on-top-phoenix-anarchy.gif", "Phoenix"),
+        RADAR("radar-atc.gif", "Radar");
 
         private final String file;
         private final String displayName;

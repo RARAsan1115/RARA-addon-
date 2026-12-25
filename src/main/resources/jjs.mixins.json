@@ -1,0 +1,11 @@
+{
+  "required": false,
+  "package": "com.griefkit.mixin.jjs",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "HandledScreenRareItemMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

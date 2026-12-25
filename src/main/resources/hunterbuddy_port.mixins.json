@@ -19,7 +19,8 @@
     "render.WorldRendererGlowMixin",
     "render.WorldRendererOutlineMixin",
     "render.GameRendererHandGlowMixin",
-    "render.OrderedRenderCommandQueueHandGlowMixin"
+    "render.OrderedRenderCommandQueueHandGlowMixin",
+    "render.ElytraWingTipCaptureMixin"
   ],
   "injectors": {
     "defaultRequire": 0

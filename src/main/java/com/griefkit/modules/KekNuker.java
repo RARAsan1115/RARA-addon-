@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported to RARA Addon (GriefKit) from Musheor Addon 1.7.3 (musheck).
 
 package com.griefkit.modules;
 
@@ -12,8 +13,9 @@ import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.meteorclient.utils.world.BlockUtils;
 import meteordevelopment.orbit.EventHandler;
 import com.griefkit.GriefKit;
-import static com.griefkit.modules.KekMine.instantKekBlock;
-import static com.griefkit.modules.KekMine.kekStance;
+import com.griefkit.utils.KekLitematicaHelper;
+import com.griefkit.utils.KekPathingHelper;
+import com.griefkit.utils.KekSupport;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.client.MinecraftClient;
@@ -22,12 +24,16 @@ import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.math.Vec3i;
-import net.minecraft.network.packet.c2s.play.UpdateSelectedSlotC2SPacket;
 
 import java.awt.*;
 import java.util.*;
 import java.util.List;
 
+import static com.griefkit.modules.KekMine.instantKekBlock;
+import static com.griefkit.modules.KekMine.kekStance;
+import static com.griefkit.utils.KekSupport.getLastGlobalRate;
+import static com.griefkit.utils.KekSupport.isEating;
+import static com.griefkit.utils.KekSupport.renderGroupedPositions;
 
 public class KekNuker extends Module {
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
@@ -40,6 +46,13 @@ public class KekNuker extends Module {
     public final Setting<NukerMode> nukerMode = sgGeneral.add(new EnumSetting.Builder<NukerMode>()
         .name("nuker-mode")
         .defaultValue(NukerMode.Normal)
+        .build()
+    );
+
+    private final Setting<Boolean> kekMineSetting = sgGeneral.add(new BoolSetting.Builder()
+        .name("kek-mine")
+        .description("Also enable KekMine while KekNuker is enabled. KekNuker then breaks through KekMine and follows its silent-swap setting instead of holding the tool in hand.")
+        .defaultValue(true)
         .build()
     );
 
@@ -85,7 +98,7 @@ public class KekNuker extends Module {
     private final Setting<Boolean> ignoreAir = sgGeneral.add(new BoolSetting.Builder()
         .name("ignore-air")
         .description("Ignores air blocks in the schematic.")
-        .visible(() -> false && nukerMode.get() == NukerMode.Litematica)
+        .visible(() -> KekLitematicaHelper.isLoaded() && nukerMode.get() == NukerMode.Litematica)
         .defaultValue(false)
         .build()
     );
@@ -110,20 +123,6 @@ public class KekNuker extends Module {
         .defaultValue(35)
         .min(1)
         .sliderRange(1, 100)
-        .build()
-    );
-
-    private final Setting<Boolean> silentSwap = sgGeneral.add(new BoolSetting.Builder()
-        .name("silent-swap")
-        .description("Spoofs the server-side tool slot while keeping your visible held item unchanged.")
-        .defaultValue(false)
-        .build()
-    );
-
-    private final Setting<Boolean> visibleSwap = sgGeneral.add(new BoolSetting.Builder()
-        .name("visible-swap")
-        .description("Temporarily selects the best tool for the break packet, then restores your previous slot.")
-        .defaultValue(false)
         .build()
     );
 
@@ -202,9 +201,7 @@ public class KekNuker extends Module {
     private BlockPos chunkScanGoal = null;
     private BlockPos chunkScanRingBest = null;
     private boolean wasBreaking = false;
-    private BlockPos silentSwapTarget;
-    private int silentSwapRestoreSlot = -1;
-    private int silentSwapTimeoutTick = -1;
+    private boolean autoEnabledKekMine = false;
 
     public KekNuker() {
         super(GriefKit.RARASAN1115, "kek-nuker", "Mines blocks in radius of the player");
@@ -228,66 +225,44 @@ public class KekNuker extends Module {
         chunkScanGoal = null;
         chunkScanRingBest = null;
         wasBreaking = false;
-        silentSwapTarget = null;
-        silentSwapRestoreSlot = -1;
-        silentSwapTimeoutTick = -1;
 
-        if (nukerMode.get() == NukerMode.BaritoneSelection && !false) {
-            error("Baritone selection is not implemented in this build. Switch to Normal mode.");
+        if (nukerMode.get() == NukerMode.BaritoneSelection && !KekPathingHelper.isAvailable()) {
+            error("Baritone is not installed. Install Baritone or switch to another mode.");
             toggle();
+            return;
+        }
+
+        autoEnabledKekMine = false;
+        if (kekMineSetting.get()) {
+            KekMine km = Modules.get().get(KekMine.class);
+            if (km != null && !km.isActive()) {
+                km.toggle();
+                autoEnabledKekMine = km.isActive();
+            }
         }
     }
 
     @Override
     public void onDeactivate() {
-        kekStance.restoreVisibleSwapNow();
-        restoreSilentSwap();
+        if (autoEnabledKekMine) {
+            KekMine km = Modules.get().get(KekMine.class);
+            if (km != null && km.isActive()) km.toggle();
+            autoEnabledKekMine = false;
+        }
         nukerPositions.clear();
         blocksToBreak.clear();
         kekStance.queue.clear();
         chunkScanGoal = null;
         chunkScanRingBest = null;
         chunkScanRadius = -1;
-    }
-
-    private boolean beginSilentSwap(BlockPos pos) {
-        if (mc.player == null || mc.world == null || mc.getNetworkHandler() == null) return false;
-
-        if (silentSwapTarget != null) {
-            if (silentSwapTarget.equals(pos)) return true;
-            if (!mc.world.getBlockState(silentSwapTarget).isAir() && currentTick < silentSwapTimeoutTick) return false;
-            restoreSilentSwap();
-        }
-
-        int toolSlot = kekStance.getBestToolSlotFor(pos);
-        if (toolSlot < 0 || toolSlot > 8) return false;
-
-        silentSwapRestoreSlot = com.griefkit.utils.CompatUtils.getSelectedSlot(mc.player.getInventory());
-        silentSwapTarget = pos.toImmutable();
-        silentSwapTimeoutTick = currentTick + Math.max(1, kekStance.breakTimeout.get());
-        mc.getNetworkHandler().sendPacket(new UpdateSelectedSlotC2SPacket(toolSlot));
-        return true;
-    }
-
-    private void restoreSilentSwap() {
-        if (silentSwapRestoreSlot >= 0 && silentSwapRestoreSlot < 9 && mc.getNetworkHandler() != null) {
-            mc.getNetworkHandler().sendPacket(new UpdateSelectedSlotC2SPacket(silentSwapRestoreSlot));
-        }
-        silentSwapTarget = null;
-        silentSwapRestoreSlot = -1;
-        silentSwapTimeoutTick = -1;
+        if (pathfind.get() && (KekPathingHelper.isPathing() || KekPathingHelper.hasGoal())) KekPathingHelper.cancel();
     }
 
     @EventHandler
     public void onTick(TickEvent.Pre event) {
-        kekStance.tickVisibleSwap();
         if (mc.player == null || mc.world == null) return;
+        if (isEating()) return;
         currentTick++;
-        if (silentSwapTarget != null
-            && (mc.world.getBlockState(silentSwapTarget).isAir() || currentTick >= silentSwapTimeoutTick)) {
-            restoreSilentSwap();
-        }
-        if (mc.player.isUsingItem()) return;
 
         // Clean up stale break attempts (positions that failed or timed out)
         recentBreakAttempts.entrySet().removeIf(entry -> {
@@ -303,13 +278,13 @@ public class KekNuker extends Module {
             nukerPositions.clear();
             nukerPositions = getRadius(shape.get(), range.get());
         } else if (nukerMode.get() == NukerMode.Litematica) {
-            if (!false) {
-                warning("Litematica integration is not implemented in this build. Switch to Normal mode.");
+            if (!KekLitematicaHelper.isLoaded()) {
+                warning("Litematica is not installed. Install Litematica or switch to another mode.");
                 toggle();
                 return;
             }
             nukerPositions.clear();
-            nukerPositions.addAll(Collections.<BlockPos>emptyList());
+            nukerPositions.addAll(KekLitematicaHelper.getWrongSchematicBlocks(range.get(), ignoreAir.get()));
         } else if (nukerMode.get() == NukerMode.BaritoneSelection) {
             nukerPositions.clear();
             nukerPositions.addAll(getBaritoneSelectionBlocks());
@@ -322,7 +297,7 @@ public class KekNuker extends Module {
 
             if (nukerMode.get() != NukerMode.Highway) {
                 if (layerType.get() == LayerType.Flatten && pos.getY() < mc.player.getBlockPos().getY()) continue;
-                if (layerType.get() == LayerType.LitematicaLayers && !true) continue;
+                if (layerType.get() == LayerType.LitematicaLayers && !KekLitematicaHelper.isPositionInRenderLayer(pos)) continue;
             }
             if (state.isLiquid() || state.isAir()) continue;
             if (!BlockUtils.canBreak(pos)) continue;
@@ -360,19 +335,19 @@ public class KekNuker extends Module {
 
             if (chunkScanGoal != null) {
                 if (inRangeOf(chunkScanGoal, range.get())) {
-                    
+                    KekPathingHelper.cancel();
                     chunkScanGoal = null;
                     chunkScanRingBest = null;
                     chunkScanRadius = 0;
                     chunkScanRingIndex = 0;
-                } else if (!false) {
+                } else if (!KekPathingHelper.isPathing()) {
                     // Baritone stopped (path failed or was cancelled) — re-evaluate and re-issue.
                     BlockPos standPos = findStandingPosForCandidate(chunkScanGoal);
                     if (standPos == null) {
                         chunkScanGoal = null;
                         chunkScanRingBest = null;
                     } else {
-                        
+                        KekPathingHelper.pathNear(standPos, 1);
                     }
                 }
             } else {
@@ -408,7 +383,7 @@ public class KekNuker extends Module {
                             BlockPos standPos = findStandingPosForCandidate(chunkScanRingBest);
                             if (standPos != null) {
                                 chunkScanGoal = chunkScanRingBest;
-                                
+                                KekPathingHelper.pathNear(standPos, 1);
                             }
                             chunkScanRingBest = null;
                         }
@@ -423,7 +398,7 @@ public class KekNuker extends Module {
             for (BlockPos pos : blocksToBreak) {
                 BlockState state = mc.world.getBlockState(pos);
 
-                
+                if (getLastGlobalRate() >= KekSupport.PACKET_LIMIT * 0.9 && noPacketKick.get()) break;
                 if (recentBreakAttempts.containsKey(pos)) continue;
 
                 KekMine.MineContext ctx = new KekMine.MineContext(pos, mc.world.getBlockState(pos), true);
@@ -431,24 +406,17 @@ public class KekNuker extends Module {
                 if (kekMine.isActive()) {
                     if (!kekStance.canBreak()) {
                         Direction face = closestFace(mc.player.getEyePos(), pos);
-                        boolean visible = visibleSwap.get();
-                        boolean silent = silentSwap.get() && !visible;
+                        boolean silent = kekStance.isSilentSwapEnabled();
                         if (ctx.isInstaBreakable) {
-                            instantKekBlock(pos, face, silent, visible);
+                            instantKekBlock(pos, face, silent);
                             count++;
                         } else {
-                            kekStance.handleBlockClick(pos, state, face, silent, visible);
+                            kekStance.handleBlockClick(pos, state, face, silent);
                         }
                         recentBreakAttempts.put(pos, currentTick);
                     }
                 } else {
-                    if (visibleSwap.get()) {
-                        kekStance.beginVisibleSwap(pos);
-                    } else if (silentSwap.get()) {
-                        if (!beginSilentSwap(pos)) continue;
-                    } else {
-                        kekStance.swapToBestTool(pos);
-                    }
+                    kekStance.swapToBestTool(pos);
                     BlockUtils.breakBlock(pos, true);
                     count++;
                     if (!BlockUtils.canInstaBreak(pos)) break;
@@ -522,7 +490,9 @@ public class KekNuker extends Module {
 
     private record EffKey(boolean toolMatch, boolean insta, float delta) {}
 
-        public static boolean isBreakingBehindOrBeside() {
+    public static boolean isBreakingBehindOrBeside() {
+        // The Musheor highway detector geometry (Direction8 / BlockPositions / HighwayState)
+        // is not ported; nothing in this addon relies on this query.
         return false;
     }
 
@@ -538,7 +508,6 @@ public class KekNuker extends Module {
     private static boolean inRangeOf(BlockPos pos, double r) {
         return mc.player != null && closestDistanceSq(mc.player.getEyePos(), pos) <= r * r;
     }
-
     public static List<BlockPos> getRadius(Shape shape, double radius) {
         List<BlockPos> positions = new ArrayList<>();
         Vec3d eyePos = mc.player.getEyePos();
@@ -612,10 +581,13 @@ public class KekNuker extends Module {
         double px = mc.player.getX(), py = mc.player.getY(), pz = mc.player.getZ();
 
         if (nukerMode.get() == NukerMode.Litematica) {
-            if (!false) return null;
+            if (!KekLitematicaHelper.isLoaded()) return null;
             int minY = mc.world.getBottomY();
             int maxY = mc.world.getBottomY() + mc.world.getHeight() - 1;
-            List<BlockPos> candidates = Collections.<BlockPos>emptyList();
+            List<BlockPos> candidates = KekLitematicaHelper.getWrongBlocksInBox(
+                new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ),
+                !ignoreAir.get(), 64
+            );
             for (BlockPos pos : candidates) {
                 BlockState state = mc.world.getBlockState(pos);
                 if (!applyLayerFilter(pos)) continue;
@@ -629,7 +601,7 @@ public class KekNuker extends Module {
         } else {
             List<BlockPos[]> selections = null;
             if (nukerMode.get() == NukerMode.BaritoneSelection) {
-                selections = Collections.<BlockPos[]>emptyList();
+                selections = KekPathingHelper.getSelections();
                 if (selections.isEmpty()) return null;
             }
 
@@ -720,8 +692,8 @@ public class KekNuker extends Module {
     private boolean applyLayerFilter(BlockPos pos) {
         if (layerType.get() == LayerType.Flatten && pos.getY() < mc.player.getBlockPos().getY()) return false;
         if (layerType.get() == LayerType.LitematicaLayers
-                && false
-                && !true) return false;
+                && KekLitematicaHelper.isLoaded()
+                && !KekLitematicaHelper.isPositionInRenderLayer(pos)) return false;
         return true;
     }
 
@@ -745,7 +717,7 @@ public class KekNuker extends Module {
         List<BlockPos> list = new ArrayList<>();
         if (mc.player == null || mc.world == null) return list;
 
-        for (BlockPos[] selection : Collections.<BlockPos[]>emptyList()) {
+        for (BlockPos[] selection : KekPathingHelper.getSelections()) {
             BlockPos min = selection[0];
             BlockPos max = selection[1];
 
@@ -786,8 +758,8 @@ public class KekNuker extends Module {
     @EventHandler
     private void onRender3D(Render3DEvent event) {
         if (mc.player == null || mc.world == null) return;
-        for (BlockPos bp : blocksToBreak) event.renderer.box(bp, new SettingColor(renderColor.get().r, renderColor.get().g, renderColor.get().b, 35), renderColor.get(), ShapeMode.Both, 0);
-        for (BlockPos bp : blocksToBreak) event.renderer.box(bp, renderColor.get(), renderColor.get(), ShapeMode.Lines, 0);
+        if (globalRendering.get()) renderGroupedPositions(event, blocksToBreak);
+        else renderGroupedPositions(event, blocksToBreak, renderColor.get(), renderColor.get(), ShapeMode.Lines);
     }
 
     public enum NukerMode {

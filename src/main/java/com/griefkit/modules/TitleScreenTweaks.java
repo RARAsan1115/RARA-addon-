@@ -1,58 +1,32 @@
 package com.griefkit.modules;
 
-import meteordevelopment.meteorclient.settings.BoolSetting;
-import meteordevelopment.meteorclient.settings.Setting;
-import meteordevelopment.meteorclient.settings.SettingGroup;
-import meteordevelopment.meteorclient.systems.modules.Categories;
-import meteordevelopment.meteorclient.systems.modules.Module;
-
 /**
  * Ported from Stardust's "Title Screen Tweaks" config feature.
  *
  * <p>Provides the green splash text, splash text rotation and the 2b2t direct
- * connect button. The mixins consult {@link #INSTANCE} so the settings only
- * take effect while the module is active.</p>
+ * connect button. It is no longer registered as a Meteor module: the tweaks run
+ * in the background all the time and are not shown in the GUI. The mixins
+ * consult {@link #INSTANCE}.</p>
  */
-public class TitleScreenTweaks extends Module {
-    public static TitleScreenTweaks INSTANCE;
+public final class TitleScreenTweaks {
+    public static final TitleScreenTweaks INSTANCE = new TitleScreenTweaks();
 
-    private final SettingGroup sgGeneral = settings.getDefaultGroup();
+    private TitleScreenTweaks() {}
 
-    public final Setting<Boolean> greenSplashText = sgGeneral.add(new BoolSetting.Builder()
-        .name("green-splash-text")
-        .description("Makes the title screen splash texts green.")
-        .defaultValue(true)
-        .build()
-    );
-
-    public final Setting<Boolean> rotateSplashText = sgGeneral.add(new BoolSetting.Builder()
-        .name("rotate-splash-text")
-        .description("Picks a new random splash text every 20 seconds.")
-        .defaultValue(true)
-        .build()
-    );
-
-    public final Setting<Boolean> directConnectButton = sgGeneral.add(new BoolSetting.Builder()
-        .name("direct-connect-button")
-        .description("Adds a button to the title screen that directly connects to 2b2t.org.")
-        .defaultValue(true)
-        .build()
-    );
-
-    public TitleScreenTweaks() {
-        super(Categories.Render, "title-screen-tweaks", "2b2t-themed changes to the title screen.");
-        INSTANCE = this;
+    /** Called once at addon start-up; everything is always on. */
+    public void applyDefaults() {
+        // Nothing to toggle: the tweaks are permanently enabled in the background.
     }
 
     public boolean greenSplashText() {
-        return greenSplashText.get();
+        return true;
     }
 
     public boolean rotateSplashText() {
-        return rotateSplashText.get();
+        return true;
     }
 
     public boolean directConnectButton() {
-        return directConnectButton.get();
+        return true;
     }
 }

@@ -26,9 +26,10 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * Watches the player's health and totem count and alerts a proxy account by
- * tell or Discord webhook once either drops below the configured thresholds.
- * Only the player's own health/totem values and the configured message are
- * sent; no coordinates, server addresses or session data are included.
+ * whisper (/w) or Discord webhook once either drops below the configured
+ * thresholds. Only the player's own health/totem values and the configured
+ * message are sent; no coordinates, server addresses or session data are
+ * included.
  */
 public class ZenithPearl extends Module {
     private static final Gson GSON = new Gson();
@@ -43,7 +44,7 @@ public class ZenithPearl extends Module {
 
     private final Setting<NotifyMode> mode = sgGeneral.add(new EnumSetting.Builder<NotifyMode>()
         .name("mode")
-        .description("Send the alert by in-game tell or to a Discord webhook.")
+        .description("Send the alert by in-game whisper (/w) or to a Discord webhook.")
         .defaultValue(NotifyMode.Tell)
         .build()
     );
@@ -79,15 +80,15 @@ public class ZenithPearl extends Module {
     );
 
     private final Setting<String> message = sgGeneral.add(new StringSetting.Builder()
-        .name("message")
-        .description("Alert text. Placeholders: {hp} current health, {totems} carried totems, {player} your username.")
+        .name("load-msg")
+        .description("Load Msg: alert text sent when the thresholds are reached. Placeholders: {hp} current health, {totems} carried totems, {player} your username.")
         .defaultValue(DEFAULT_MESSAGE)
         .build()
     );
 
     private final Setting<String> tellUser = sgGeneral.add(new StringSetting.Builder()
         .name("tell-user")
-        .description("Proxy account username to /tell in Tell mode.")
+        .description("Proxy account username to whisper with /w in Tell mode.")
         .defaultValue("")
         .visible(() -> mode.get() == NotifyMode.Tell)
         .build()
@@ -114,7 +115,7 @@ public class ZenithPearl extends Module {
     private long lastWarnedAt;
 
     public ZenithPearl() {
-        super(Categories.World, "zenith-pearl", "Alerts a proxy account by tell or webhook when health or totems drop below set thresholds.");
+        super(Categories.World, "zenith-pearl", "Alerts a proxy account by whisper (/w) or webhook when health or totems drop below set thresholds.");
     }
 
     @Override
@@ -205,7 +206,7 @@ public class ZenithPearl extends Module {
         }
 
         String body = text.replace('\n', ' ').replace('\r', ' ').trim();
-        String prefix = "tell " + user + " ";
+        String prefix = "w " + user + " ";
         int room = CHAT_LIMIT - prefix.length();
         if (room <= 0) return;
         if (body.length() > room) body = body.substring(0, room);

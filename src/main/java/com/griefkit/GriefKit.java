@@ -7,10 +7,12 @@ import com.griefkit.gui.themes.*;
 import com.griefkit.managers.InventoryManager;
 import com.griefkit.modules.*;
 import com.griefkit.placement.PlacementManager;
+import com.griefkit.utils.KekSupport;
 
 //? if >=1.21.9 {
 import com.griefkit.hud.LootLensHud;
 import com.griefkit.modules.trident.Trident;
+import com.griefkit.utils.SeenStore;
 import com.hunterbuddy.HunterBuddyAddon;
 import com.hunterbuddy.hud.ChunkRadarHud;
 import com.hunterbuddy.hud.SpawnerFarmHud;
@@ -35,7 +37,6 @@ import meteordevelopment.meteorclient.gui.GuiThemes;
 import meteordevelopment.meteorclient.systems.hud.Hud;
 import meteordevelopment.meteorclient.systems.modules.Category;
 import meteordevelopment.meteorclient.systems.modules.Modules;
-import meteordevelopment.meteorclient.utils.PostInit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -84,8 +85,17 @@ public class GriefKit extends MeteorAddon {
         Modules.get().add(new PortalSpawnESP());
         Modules.get().add(new MobGearESP());
         Modules.get().add(new Washere());
-        Modules.get().add(new TitleScreenTweaks());
+        // Title Screen Tweaks now runs in the background without a module entry.
+        TitleScreenTweaks.INSTANCE.applyDefaults();
         Modules.get().add(new Greeter());
+        // Ported from PlumbillerPublic: skin-layer flicker and whisper HTML logging.
+        Modules.get().add(new SkinFlicker());
+        Modules.get().add(new WhisperLogger());
+        // Ported from Yamipublic: silent server-side spin.
+        Modules.get().add(new SpinBot());
+        // Ported from Musheor 1.7.3: inventory cleaner and inventory manager (inv-manager).
+        Modules.get().add(new InvManager());
+        Modules.get().add(new InventoryCleaner());
         Modules.get().add(new ZenithPearl());
 
         GuiThemes.add(new RaraGuiTheme());
@@ -110,6 +120,7 @@ public class GriefKit extends MeteorAddon {
 
         Modules.get().add(new KekMine());
         Modules.get().add(new KekNuker());
+        KekSupport.init();
         Modules.get().add(new ClickGuiPlus());
 
         //? if >=1.21.9 {
@@ -127,6 +138,12 @@ public class GriefKit extends MeteorAddon {
         Modules.get().add(new Manuscript());
         Modules.get().add(new LootLens());
         Hud.get().register(LootLensHud.INFO);
+        // JJ's Tools ports: Portal Print Detector and Portal Scraps scan the Nether,
+        // Rare Item Highlighter paints rare/anomalous items in container slots.
+        SeenStore.init();
+        Modules.get().add(new PortalPrintDetector());
+        Modules.get().add(new PortalScraps());
+        Modules.get().add(new RareItemHighlighter());
         //?}
 
         Modules.get().add(new PigFly());
@@ -138,22 +155,6 @@ public class GriefKit extends MeteorAddon {
 
         // Themed Category Icons: rerolls our category icons every 30 minutes.
         MeteorClient.EVENT_BUS.subscribe(new ThemedCategoryIcons());
-    }
-
-    /**
-     * Title Screen Tweaks is meant to run in the background without the user
-     * having to enable it manually. Meteor loads the saved config after addon
-     * initialisation, so the defaults are re-applied here (post-config).
-     */
-    @PostInit
-    public static void enableTitleScreenTweaks() {
-        TitleScreenTweaks tweaks = Modules.get().get(TitleScreenTweaks.class);
-        if (tweaks == null) return;
-
-        if (!tweaks.greenSplashText.get()) tweaks.greenSplashText.set(true);
-        if (!tweaks.rotateSplashText.get()) tweaks.rotateSplashText.set(true);
-        if (!tweaks.directConnectButton.get()) tweaks.directConnectButton.set(true);
-        if (!tweaks.isActive()) tweaks.toggle();
     }
 
     //? if >=1.21.9 {

@@ -22,7 +22,9 @@
     "griefkit.mixins.json",
     "hunterbuddy_port.mixins.json",
     "trident.mixins.json",
-    "rara_modern.mixins.json"
+    "rara_modern.mixins.json",
+    "jjs.mixins.json",
+    "flighttrail_legacy.mixins.json"
   ],
   "accessWidener": "griefkit.accesswidener",
   "custom": {

@@ -13,7 +13,8 @@
     "RotationEntityMixin",
     "RotationLivingEntityMixin",
     "RotationKeyboardInputMixin",
-    "PlayerInteractItemC2SPacketAccessor"
+    "PlayerInteractItemC2SPacketAccessor",
+    "ElytraEntityModelAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

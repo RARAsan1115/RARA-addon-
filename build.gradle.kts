@@ -91,12 +91,26 @@ if (!modernRender) {
         // The full 1:1 trident port uses 1.21.11-only APIs and mixins.
         exclude("com/griefkit/modules/trident/**")
         exclude("com/griefkit/mixin/trident/**")
+        // JJ's Tools ports (Portal Print Detector, Portal Scraps, Rare Item Highlighter)
+        // target 1.21.11 APIs and its GUI slot-highlight mixin.
+        exclude("com/griefkit/modules/PortalPrintDetector.java")
+        exclude("com/griefkit/modules/PortalScraps.java")
+        exclude("com/griefkit/modules/RareItemHighlighter.java")
+        exclude("com/griefkit/mixin/jjs/**")
+        exclude("com/griefkit/utils/AlertPing.java")
+        exclude("com/griefkit/utils/SeenStore.java")
+        exclude("com/griefkit/utils/SpawnArea.java")
+        exclude("com/griefkit/utils/VisitedChunks.java")
     }
 }
 
 if (modernRender) {
     // On 1.21.11 the complete trident port replaces the older simplified one.
     sourceSets["main"].java.exclude("com/griefkit/modules/Trident.java")
+    // FlightTrail's wingtip capture is version-specific: 1.21.11 uses the deferred
+    // ModelCommandRenderer mixin (hunterbuddy_port.mixins.json), so the 1.21.1
+    // ElytraFeatureRenderer capture mixin is left out here.
+    sourceSets["main"].java.exclude("com/griefkit/mixin/legacy/**")
 }
 
 base {
@@ -166,7 +180,10 @@ tasks {
             exclude("hunterbuddy_port.mixins.json")
             exclude("trident.mixins.json")
             exclude("rara_modern.mixins.json")
+            exclude("jjs.mixins.json")
             exclude("assets/minecraft/shaders/core/rendertype_outline.fsh")
+        } else {
+            exclude("flighttrail_legacy.mixins.json")
         }
 
         inputs.properties(propertyMap)
@@ -186,6 +203,17 @@ tasks {
                             .replace(",\n    \"hunterbuddy_port.mixins.json\"", "")
                             .replace(",\n    \"trident.mixins.json\"", "")
                             .replace(",\n    \"rara_modern.mixins.json\"", "")
+                            .replace(",\n    \"jjs.mixins.json\"", "")
+                    )
+                }
+            }
+        } else {
+            doLast {
+                val modJson = layout.buildDirectory.file("resources/main/fabric.mod.json").get().asFile
+                if (modJson.exists()) {
+                    val text = modJson.readText()
+                    modJson.writeText(
+                        text.replace(",\n    \"flighttrail_legacy.mixins.json\"", "")
                     )
                 }
             }

@@ -5,11 +5,11 @@
  * Copyright (c) musheck.
  *
  * Edited and maintained by musheck.
+ * Ported to RARA Addon (GriefKit) from Musheor Addon 1.7.3.
  */
 
 package com.griefkit.modules;
 
-import meteordevelopment.meteorclient.events.entity.player.StartBreakingBlockEvent;
 import meteordevelopment.meteorclient.events.render.Render3DEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.renderer.ShapeMode;
@@ -23,12 +23,13 @@ import meteordevelopment.meteorclient.utils.world.BlockUtils;
 import meteordevelopment.orbit.EventHandler;
 import com.griefkit.GriefKit;
 import com.griefkit.utils.CompatUtils;
-import com.griefkit.mixin.ClientWorldAccessor;
+import com.griefkit.utils.KekSupport;
+import com.griefkit.utils.ViaHelper;
 import net.minecraft.block.Block;
-import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.entity.attribute.EntityAttribute;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.effect.StatusEffectUtil;
 import net.minecraft.entity.effect.StatusEffects;
@@ -36,6 +37,7 @@ import net.minecraft.fluid.FluidState;
 import net.minecraft.item.ItemStack;
 import net.minecraft.network.packet.c2s.play.PlayerActionC2SPacket;
 import net.minecraft.network.packet.c2s.play.UpdateSelectedSlotC2SPacket;
+import net.minecraft.registry.entry.RegistryEntry;
 import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.sound.BlockSoundGroup;
 import net.minecraft.sound.SoundCategory;
@@ -46,17 +48,23 @@ import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.RaycastContext;
+import net.minecraft.world.chunk.ChunkSection;
+import net.minecraft.world.chunk.WorldChunk;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.List;
+import java.util.function.ToIntFunction;
 
+import static com.griefkit.utils.KekSupport.*;
 import static net.minecraft.enchantment.Enchantments.EFFICIENCY;
 
 public class KekMine extends Module {
     private static final MinecraftClient mc = MinecraftClient.getInstance();
-    private static final int OFFSET_Y = 1337;
     private static final long COOLDOWN_MS = 290;
-    private static final int OFFSET_BURST = 22;
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgGrim = settings.createGroup("Grim");
@@ -83,15 +91,7 @@ public class KekMine extends Module {
     private final Setting<Boolean> silentSwap = sgGeneral.add(
         new BoolSetting.Builder()
             .name("silent-swap")
-            .description("Spoofs the server-side tool slot for mining without changing your visible held item.")
-            .defaultValue(false)
-            .build()
-    );
-
-    private final Setting<Boolean> visibleSwap = sgGeneral.add(
-        new BoolSetting.Builder()
-            .name("visible-swap")
-            .description("Temporarily selects the best tool for the break packet, then restores your previous slot.")
+            .description("Breaks the block without holding the pickaxe")
             .defaultValue(false)
             .build()
     );
@@ -99,7 +99,7 @@ public class KekMine extends Module {
     public final Setting<Integer> holdTicks = sgGeneral.add(
         new IntSetting.Builder()
             .name("hold-ticks")
-            .description("Ticks to keep the server-side tool selected after the break is sent before restoring (0 = restore immediately).")
+            .description("Ticks to keep the tool selected after a silent break before restoring. Prevents wrong-tool drops when sequenced block packets and slot packets race (0 = restore immediately)")
             .defaultValue(3)
             .min(0)
             .max(10)
@@ -107,19 +107,36 @@ public class KekMine extends Module {
             .build()
     );
 
-    private final Setting<Boolean> debug = sgGeneral.add(
-        new BoolSetting.Builder()
-            .name("debug")
-            .description("Logs the break packet sequence (start / burst / park / stop / confirm) to chat")
-            .defaultValue(false)
-            .visible(() -> false)
+    private final Setting<ListMode> listMode = sgGeneral.add(
+        new EnumSetting.Builder<ListMode>()
+            .name("list-mode")
+            .description("Which blocks KekMine handles when you mine by hand. Blocks it skips are mined the vanilla way. Does not affect kek-nuker or other modules.")
+            .defaultValue(ListMode.Disabled)
             .build()
     );
 
-    public final Setting<Boolean> grimBypass = sgGrim.add(
+    private final Setting<List<Block>> whitelist = sgGeneral.add(
+        new BlockListSetting.Builder()
+            .name("whitelist")
+            .description("The blocks KekMine should mine.")
+            .defaultValue()
+            .visible(() -> listMode.get() == ListMode.Whitelist)
+            .build()
+    );
+
+    private final Setting<List<Block>> blacklist = sgGeneral.add(
+        new BlockListSetting.Builder()
+            .name("blacklist")
+            .description("The blocks KekMine should not mine.")
+            .defaultValue()
+            .visible(() -> listMode.get() == ListMode.Blacklist)
+            .build()
+    );
+
+    private final Setting<Boolean> debug = sgGeneral.add(
         new BoolSetting.Builder()
-            .name("grim-bypass")
-            .description("Old Grim V3 bypass, no longer works on 2b2t or other Grim V2 servers.")
+            .name("debug")
+            .description("Logs the break packet sequence (start / park / stop / confirm) to chat")
             .defaultValue(false)
             .build()
     );
@@ -127,6 +144,7 @@ public class KekMine extends Module {
     public final Setting<Double> breakThreshold = sgGrim.add(
         new DoubleSetting.Builder()
             .name("break-threshold")
+            .description("Progress at which the break is sent while a decoy hides it from Grim. The vanilla server accepts 0.7. Without a decoy blocks are mined to 1.0.")
             .defaultValue(0.7)
             .min(0.1)
             .max(1.0)
@@ -146,16 +164,8 @@ public class KekMine extends Module {
     public final Setting<Boolean> doubleBreak = sgGrim.add(
         new BoolSetting.Builder()
             .name("double-break")
+            .description("Parks the current block with the server and starts the next one while it finishes. Needs a decoy block.")
             .defaultValue(true)
-            .build()
-    );
-
-    public final Setting<Boolean> alternate = sgGrim.add(
-        new BoolSetting.Builder()
-            .name("alternate")
-            .description("Alternate between a single and a double break to trick grim's break timeout (prevents you from mine-failing).")
-            .defaultValue(true)
-            .visible(doubleBreak::get)
             .build()
     );
 
@@ -193,45 +203,28 @@ public class KekMine extends Module {
     public static KekMine kekStance;
 
     public KekMine() {
-        super(GriefKit.RARASAN1115, "KekMine", "Grim-safe packet miner. Enable KekNuker as well for automatic mining.");
+        super(GriefKit.RARASAN1115, "KekMine", "Grim-safe packet miner with an early finish and double break.");
         kekStance = this;
     }
 
     private MineContext primary;
     private MineContext secondary;
+    /** Primaries whose STOP went out, waiting for the server to confirm the break. */
+    private final List<MineContext> awaiting = new ArrayList<>();
+    /** Last tick a block was started and finished in one go; at most one a tick. */
+    private int lastInstantTick = -1;
     public BlockPos lastBlock;
     public final Deque<BlockPos> queue = new ArrayDeque<>();
     private int holdRestoreSlot = -1;
     private int holdRestoreTick = -1;
-    private int visibleRestoreSlot = -1;
-    private int visibleToolSlot = -1;
-    private long visibleRestoreAt = 0L;
     /** Last hotbar slot we told the SERVER to select; only meaningful while a silent hold is active. */
     private int serverSlot = -1;
+    /** The slot the server had selected when last checked, and the tick it changed to that. */
+    private int lastServerSlot = -1, serverSlotSince = 0;
     private int tickCounter = 0;
+    /** When the last break Grim timed went out; a new block waits out its start cooldown from here. */
     private long lastBreakTime = 0L;
-    private boolean lastBreakBurst = false;
     private long secondarySlotFreeAt = 0L;
-    /**
-     * Alternation state for the {@code alternate} setting, scoped to the break CYCLE.
-     *
-     * A cycle is one fresh primary and everything that happens before the primary slot empties again — so a
-     * double-break is a single cycle handling two blocks (one parked, one primary), and a lone break is a
-     * cycle handling one. {@code alternate} makes those take turns, which means the state has to outlive the
-     * primary: it is read on the tick a new cycle opens and must still be there from the cycle before.
-     *
-     * Scoping this to the current primary instead does nothing at all. Every park fires in the SAME tick as
-     * the fresh primary it parks (see {@link #fillContextsFromQueue()} — a park only registers while it is
-     * still in the same batch as the START), so a per-primary flag is always freshly cleared by the time the
-     * park asks about it, and on any later tick {@code secondary != null} blocks the park anyway.
-     *
-     * Only a park whose new primary is a FAST block ({@link #burstPaced}) sets this. A slow block rides its
-     * offset burst past the break threshold and never contends for the parked slot, so there is nothing for
-     * alternation to protect and a field of obsidian double-breaks straight through.
-     */
-    private boolean parkedLastCycle = false;
-    /** Whether the cycle currently open is allowed to park. Decided once, in {@link #beginCycle()}. */
-    private boolean parkAllowed = true;
     private static final int FINISH_TIMEOUT_TICKS = 5; // safety: force-clear a stuck ctx after ~1s so it can't stall the queue
     /** Grace after a CONFIRMED secondary break before the slot may be reused: one server tick. */
     private static final long SECONDARY_SLOT_GRACE_MS = 50;
@@ -245,10 +238,44 @@ public class KekMine extends Module {
      * check on) plus the round trip, so it is re-armed every tick until the break is confirmed.
      */
     private static final int PARK_HOLD_TICKS = 3;
-    /** How long after its START a block may still be parked. Effectively "the same tick", plus slack. */
+    /** Ticks before a silent break is due at which its tool is selected server-side, so its Efficiency has synced by then. */
+    private static final int SETTLE_TICKS = 3;
+    /**
+     * Ticks a tool has to have been selected server-side before a break may count on it. The server rates a break
+     * with the item selected when the packet arrives, but only adds that item's Efficiency when it next ticks the
+     * player, so a STOP or START sent together with the slot packet is rated unenchanted and refused.
+     */
+    private static final int MIN_SETTLED_TICKS = 2;
+    /** Ticks after which a tool counts as settled even though its Efficiency never showed up client-side. */
+    private static final int SETTLE_TIMEOUT_TICKS = 20;
+
+    /** Chunks each way that are searched for a decoy; the server rejects anything past reach the same way. */
+    private static final int DECOY_CHUNK_RADIUS = 8;
+    /** Least distance from our eyes to a decoy's centre: far enough past reach that the server still rejects it after we move a little. */
+    private static final double DECOY_MIN_DISTANCE = 9.0;
+    /** Time between decoy searches while there is none, and between looks for a better one. */
+    private static final long DECOY_SCAN_MS = 1000, DECOY_UPGRADE_MS = 10_000;
+    /** A decoy that is slow for the held item as it is, and one that needs a switch to another hotbar slot first. */
+    private static final int DECOY_DIRECT = 2, DECOY_SWAP = 1;
+
+    /** Hotbar slot packets we allow ourselves per second. A decoy that needs a slot switch costs two. */
+    private static final int SLOT_PACKETS_PER_SECOND = 20;
+    private final Deque<Long> slotPackets = new ArrayDeque<>();
+
+    /** The decoy in use; checked again before every use. */
+    private BlockPos decoy;
+    private long nextDecoyScan, nextDecoyUpgrade, lastDecoyAt;
+    /** What Grim keeps about our digging: the block FastBreak is timing, and the one WrongBreak expects a STOP for. */
+    private BlockPos grimTarget, grimRemembered;
 
     /** environmentFactor() at the start of the previous tick and this one, for seeding new contexts. */
     private static float lastTickEnvFactor = 1.0f, thisTickEnvFactor = 1.0f;
+
+    public enum ListMode {
+        Disabled,
+        Whitelist,
+        Blacklist
+    }
 
     public static class MineContext {
         public final BlockPos pos;
@@ -259,52 +286,34 @@ public class KekMine extends Module {
         public int finishedAtTick = -1; // tick finishBlock first ran on this ctx; drives the clear timeout
         public final boolean isPrimary;
         public final boolean silent;    // remembers whether THIS break should silent-swap
-        public final boolean visibleSwap;
-        public boolean initialOffsetSent = false;
-        public boolean burstSent = false;
+        private boolean hidden;
+        private int hiddenTick = -1;
         public ItemStack miningTool;
         public boolean isInstaBreakable;
-        public final boolean heldInstaBreakable;
         public final MinecraftClient client = MinecraftClient.getInstance();
-        private float worstEnvFactor;
 
         public MineContext(BlockPos pos, BlockState state, boolean isPrimary) {
             this(pos, state, isPrimary, false);
         }
 
         public MineContext(BlockPos pos, BlockState state, boolean isPrimary, boolean silent) {
-            this(pos, state, isPrimary, silent, false);
-        }
-
-        public MineContext(BlockPos pos, BlockState state, boolean isPrimary, boolean silent, boolean visibleSwap) {
-            // Seeded with the previous tick too: that is the state the server will still be judging by.
-            this.worstEnvFactor = Math.min(environmentFactor(), lastTickEnvFactor);
             this.pos = pos.toImmutable();
             this.state = state;
             this.blockHardness = state.getHardness(client.world, pos);
             this.isPrimary = isPrimary;
             this.silent = silent;
-            this.visibleSwap = visibleSwap;
             this.startTime = System.currentTimeMillis();
             this.miningTool = bestUsableTool(state);
             recomputeInsta();
-            this.heldInstaBreakable = getPerTickDelta(client.player.getMainHandStack()) >= 1.0f;
         }
 
         /**
-         * Hands this (primary) context over to the secondary slot, carrying ALL accumulated break state with
-         * it: the original start time, the tool it is actually being mined with, and whether its offset burst
-         * already went out. Rebuilding the context from scratch here used to silently reset {@link #burstSent}
-         * and re-resolve {@link #miningTool}, so the handed-over block was predicted against a different tool
-         * than the server was mining it with — and {@code lastBreakBurst} always read false afterwards, making
-         * every chained break eat the full cooldown.
-         *
-         * Note the target threshold flips with {@code isPrimary}: a primary breaks at
-         * {@code breakThreshold} (the server's 0.7 STOP path), a parked secondary must reach a full 1.0
-         * because the server finishes it on its own timer.
+         * Hands this primary over to the secondary slot, keeping the tool it is actually being mined with.
+         * The target flips with {@code isPrimary}: a parked block has to reach a full 1.0, because the server
+         * finishes it on its own timer.
          */
         public MineContext toSecondary() {
-            MineContext s = new MineContext(pos, state, false, silent, visibleSwap);
+            MineContext s = new MineContext(pos, state, false, silent);
             // startTime is deliberately NOT carried over: the server restarts a parked block's progress from
             // zero at the moment of the park, so it needs a FULL break duration from here. Debug traces put the
             // confirmation at exactly park + 41 ticks + round trip in both runs, regardless of how long the
@@ -312,8 +321,6 @@ public class KekMine extends Module {
             // completion early — harmless for a block parked ~1 tick after starting, fatal for one parked 13
             // ticks in, because the premature STOP that followed cancelled the park outright.
             s.startTime = System.currentTimeMillis();
-            s.initialOffsetSent = initialOffsetSent; // the offset already went out while it was primary
-            s.burstSent = burstSent;
             s.miningTool = miningTool;
             s.recomputeInsta();
             return s;
@@ -366,14 +373,40 @@ public class KekMine extends Module {
         }
 
         /**
-         * The worst water / airborne factor seen since this break started. The server judges a STOP with the
-         * conditions of the last movement packet it has, which can be a tick behind ours, so predicting with
-         * the instantaneous value let one on-ground tick while swimming jump progress 5x and fire the STOP
-         * long before the server agreed, losing the block. Being late costs a little time; early costs the block.
+         * The water / airborne factor the server may be judging by: the slowest of now and the last two ticks,
+         * as it goes by the last movement packet it has. It rates the whole break with the factor of the moment,
+         * so a jump only holds a break up until we are back on the ground.
          */
         private float envFactor() {
-            worstEnvFactor = Math.min(worstEnvFactor, environmentFactor());
-            return worstEnvFactor;
+            return Math.min(environmentFactor(), Math.min(thisTickEnvFactor, lastTickEnvFactor));
+        }
+
+        /** Whether a decoy can hide this block's STOP from Grim; worked out once a tick. */
+        private boolean hidden() {
+            if (hiddenTick != kekStance.tickCounter) {
+                hiddenTick = kekStance.tickCounter;
+                hidden = kekStance.canHide(pos, miningTool);
+            }
+            return hidden;
+        }
+
+        /** Progress this break has to reach: the early threshold only while Grim can be kept from timing it. */
+        private float targetProgress() {
+            return isPrimary && hidden() ? kekStance.breakThreshold.get().floatValue() : 1.0f;
+        }
+
+        /** Progress toward a full break, whatever the target is. */
+        private float rawProgress() {
+            float perTick = getPerTickDelta();
+            if (perTick <= 0) return 0f;
+            return perTick * Math.max(((System.currentTimeMillis() - startTime - BREAK_SAFETY_MS) / 50.0f) + 1.0f, 1.0f);
+        }
+
+        /** Ticks of mining left before this block reaches its target. */
+        private float ticksLeft() {
+            float perTick = getPerTickDelta();
+            if (perTick <= 0) return Float.MAX_VALUE;
+            return (targetProgress() - rawProgress()) / perTick;
         }
 
         private double getProgress() {
@@ -390,30 +423,12 @@ public class KekMine extends Module {
             float elapsedTicks = Math.max(((System.currentTimeMillis() - startTime - BREAK_SAFETY_MS) / 50.0f) + 1.0f, 1.0f);
             float currentProgress = perTick * elapsedTicks;
 
-            float targetProgress = isPrimary ? kekStance.breakThreshold.get().floatValue() : 1.0f;
-
-            return Math.min(currentProgress / targetProgress, 1.0);
+            return Math.min(currentProgress / targetProgress(), 1.0);
         }
 
         /** Per-tick break progress with the tool this block would be mined with; higher = faster. For sorting. */
         public float perTickDelta() {
             return getPerTickDelta(miningTool);
-        }
-
-        /**
-         * Predicted wall-clock time, in ms, this block takes to mine from full to its break threshold with the
-         * current tool. Derived from the same model as {@link #getProgress()}: the threshold is reached at
-         * {@code target/perTick} ticks, and the first tick already counts as progress (the {@code +1} in the
-         * progress model), so the elapsed time is {@code (target/perTick - 1) * 50 ms}. Drives the decision of
-         * whether a block is "slow" (> COOLDOWN_MS, gets the offset burst) or "fast" (respects the cooldown).
-         */
-        public long predictedBreakMillis() {
-            if (client.player == null || client.world == null) return Long.MAX_VALUE;
-            float perTick = getPerTickDelta();
-            if (perTick <= 0) return Long.MAX_VALUE;
-            float target = isPrimary ? kekStance.breakThreshold.get().floatValue() : 1.0f;
-            float ticks = target / perTick;
-            return (long) (Math.max(ticks - 1.0f, 0.0f) * 50.0f);
         }
     }
 
@@ -426,12 +441,36 @@ public class KekMine extends Module {
      * break will actually happen with. That is why the base speed is read off {@code tool} directly: seeding it
      * from {@code player.getBlockBreakingSpeed()} and only overwriting it for tools faster than bare hand left
      * every environmental modifier below (haste, fatigue, submerged, airborne) applied TWICE on any block whose
-     * predicted tool isn't faster than a fist — vanilla has already baked them into that value. Underwater that
-     * squared the 0.2 submerged penalty into 0.04, under-predicting the break by 5x, which pushed those blocks
-     * past the {@link #COOLDOWN_MS} bar in {@link #needsBurst} and handed them a cooldown-bypassing offset
-     * burst they hadn't earned.
+     * predicted tool isn't faster than a fist — vanilla has already baked them into that value.
      */
+    private static RegistryEntry<EntityAttribute> blockBreakSpeedAttribute() {
+        //? if >=1.21.9 {
+        return EntityAttributes.BLOCK_BREAK_SPEED;
+        //?} else {
+        /*return EntityAttributes.PLAYER_BLOCK_BREAK_SPEED;
+        *///?}
+    }
+
+    private static RegistryEntry<EntityAttribute> miningEfficiencyAttribute() {
+        //? if >=1.21.9 {
+        return EntityAttributes.MINING_EFFICIENCY;
+        //?} else {
+        /*return EntityAttributes.PLAYER_MINING_EFFICIENCY;
+        *///?}
+    }
+
+    private static RegistryEntry<EntityAttribute> submergedMiningSpeedAttribute() {
+        //? if >=1.21.9 {
+        return EntityAttributes.SUBMERGED_MINING_SPEED;
+        //?} else {
+        /*return EntityAttributes.PLAYER_SUBMERGED_MINING_SPEED;
+        *///?}
+    }
     static float perTickDelta(BlockState state, BlockPos pos, ItemStack tool, float envFactor) {
+        return perTickDelta(state, pos, tool, envFactor, efficiencyBonus(tool));
+    }
+
+    static float perTickDelta(BlockState state, BlockPos pos, ItemStack tool, float envFactor, float efficiency) {
         if (mc.player == null || mc.world == null) return 0f;
         float hardness = state.getHardness(mc.world, pos);
         int h = (!state.isToolRequired() || (tool != null && tool.isSuitableFor(state))) ? 30 : 100;
@@ -441,10 +480,7 @@ public class KekMine extends Module {
 
         // Vanilla adds the MINING_EFFICIENCY attribute here, but that only reflects what is currently HELD; for
         // a predicted tool the enchantment has to be scored by hand. Same "> 1.0" gate as vanilla.
-        if (speed > 1.0f) {
-            int efficiency = Utils.getEnchantmentLevel(tool, EFFICIENCY);
-            if (efficiency > 0) speed += efficiency * efficiency + 1;
-        }
+        if (speed > 1.0f) speed += efficiency;
 
         if (StatusEffectUtil.hasHaste(mc.player)) {
             speed *= 1.0F + (StatusEffectUtil.getHasteAmplifier(mc.player) + 1) * 0.2F;
@@ -459,15 +495,37 @@ public class KekMine extends Module {
             }; speed *= i;
         }
 
-        //? if >=1.21.5 {
-        speed *= (float) mc.player.getAttributeValue(EntityAttributes.BLOCK_BREAK_SPEED);
-        //?}
+        speed *= (float) mc.player.getAttributeValue(blockBreakSpeedAttribute());
         speed *= envFactor;
         return speed / hardness / h;
     }
 
     static float perTickDelta(BlockState state, BlockPos pos, ItemStack tool) {
         return perTickDelta(state, pos, tool, environmentFactor());
+    }
+
+    private static float efficiencyBonus(ItemStack tool) {
+        int level = tool == null || tool.isEmpty() ? 0 : Utils.getEnchantmentLevel(tool, EFFICIENCY);
+        return level > 0 ? level * level + 1 : 0;
+    }
+
+    /**
+     * {@link #perTickDelta} the way Grim rates a hotbar item. For a 1.21+ client that is with the
+     * MINING_EFFICIENCY attribute, so the Efficiency of the HELD item counts for every slot. For an older client
+     * (ViaFabricPlus) each item counts with its own.
+     */
+    private static float grimDelta(BlockState state, BlockPos pos, ItemStack stack, float env, float heldEfficiency) {
+        return perTickDelta(state, pos, stack, env, ViaHelper.isBelow1_21() ? efficiencyBonus(stack) : heldEfficiency);
+    }
+
+    /**
+     * Whether the server has us holding {@code held} with its Efficiency, going by the attribute it syncs. Older
+     * versions have no such attribute: ViaVersion and ViaFabricPlus both make one up client-side, which adds up
+     * to twice the real value and says nothing about the server, so there it can only be waited for.
+     */
+    private static boolean efficiencySynced(ItemStack held) {
+        if (ViaHelper.isBelow1_21()) return true;
+        return Math.abs((float) mc.player.getAttributeValue(miningEfficiencyAttribute()) - efficiencyBonus(held)) < 0.5f;
     }
 
     /**
@@ -479,13 +537,11 @@ public class KekMine extends Module {
     static float environmentFactor() {
         if (mc.player == null) return 1.0f;
         float factor = 1.0f;
-        //? if >=1.21.5 {
         if (mc.player.isSubmergedIn(FluidTags.WATER)) {
-            factor *= (float) mc.player.getAttributeValue(EntityAttributes.SUBMERGED_MINING_SPEED);
+            float submerged = (float) mc.player.getAttributeValue(submergedMiningSpeedAttribute());
+            // Emulated twice over below 1.21, see efficiencySynced; Aqua Affinity makes it 1.0 at most.
+            factor *= ViaHelper.isBelow1_21() ? Math.min(submerged, 1.0f) : submerged;
         }
-        //?} else {
-        /*if (mc.player.isSubmergedIn(FluidTags.WATER)) factor *= 0.2f;
-        *///?}
         if (!mc.player.isOnGround()) factor /= 5.0F;
         return factor;
     }
@@ -496,10 +552,19 @@ public class KekMine extends Module {
      * so vanilla's own held-item {@code canInstaBreak} would miss them and route the block to the slow path.
      */
     public static boolean bestToolInstaBreaks(BlockPos pos) {
+        return instaBreaks(pos, false);
+    }
+
+    /** Whether the held item breaks the block at {@code pos} in a single tick, by our own rating of it. */
+    public static boolean heldInstaBreaks(BlockPos pos) {
+        return instaBreaks(pos, true);
+    }
+
+    private static boolean instaBreaks(BlockPos pos, boolean held) {
         if (mc.player == null || mc.world == null) return false;
         BlockState state = mc.world.getBlockState(pos);
         if (state.isAir()) return false;
-        return perTickDelta(state, pos, bestUsableTool(state)) >= 1.0f;
+        return perTickDelta(state, pos, held ? mc.player.getMainHandStack() : bestUsableTool(state)) >= 1.0f;
     }
 
     /**
@@ -561,13 +626,79 @@ public class KekMine extends Module {
     public void swapToBestTool(BlockPos pos) {
         if (mc.player == null || mc.world == null) return;
         int slot = getBestToolSlotInHotbar(mc.world.getBlockState(pos));
-        CompatUtils.setSelectedSlot(mc.player.getInventory(), slot);
+        selectHotbarSlot(slot);
     }
 
     /** The hotbar slot the SERVER currently has selected: our silent hold if one is active, else the real one. */
     private int selectedServerSlot() {
         if (mc.player == null) return 0;
         return holdRestoreSlot >= 0 && serverSlot >= 0 ? serverSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
+    }
+
+    private ItemStack serverHeldStack() {
+        return mc.player.getInventory().getStack(selectedServerSlot());
+    }
+
+    /** Whether the server has us holding {@code ctx}'s tool, with its Efficiency synced: what a decoy START needs. */
+    private boolean toolSynced(MineContext ctx) {
+        ItemStack held = serverHeldStack();
+        return held.getItem() == ctx.miningTool.getItem() && efficiencySynced(held)
+            && (!ViaHelper.isBelow1_21() || toolSettled());
+    }
+
+    /** Keeps {@link #serverSlotSince} up to date; called every tick and after every slot packet of ours. */
+    private void trackServerSlot() {
+        int slot = selectedServerSlot();
+        if (slot == lastServerSlot) return;
+        lastServerSlot = slot;
+        serverSlotSince = tickCounter;
+    }
+
+    /** Whether the server has had its selected item long enough to rate a break with its Efficiency. */
+    private boolean toolSettled() {
+        trackServerSlot();
+        int ticks = tickCounter - serverSlotSince;
+        // Below 1.21 nothing tells us when the server got there, so leave it a tick more.
+        if (ticks < MIN_SETTLED_TICKS + (ViaHelper.isBelow1_21() ? 1 : 0)) return false;
+        return ticks >= SETTLE_TIMEOUT_TICKS || efficiencySynced(serverHeldStack());
+    }
+
+    /**
+     * Whether a silent break of a block that breaks on its START still has to wait for the tool to settle
+     * server-side, which this sets going. Never true for a block that has to be mined.
+     */
+    private boolean needsSilentSettle(BlockPos pos, BlockState state) {
+        // Instant even without any Efficiency: whatever the server has us holding will do.
+        if (perTickDelta(state, pos, serverHeldStack(), environmentFactor(), 0f) >= 1.0f) return false;
+        if (perTickDelta(state, pos, bestUsableTool(state)) < 1.0f) return false;
+        // A parked block is finishing right now with another tool: let it, instead of fighting over the slot.
+        if (secondary != null && secondary.silent && !secondary.currentlyMining && !sameToolFor(state, secondary.state)) return true;
+        holdTool(state);
+        return !toolSettled();
+    }
+
+    /** Selects {@code slot} server-side only, to be given back by {@link #restoreAfterHold}. */
+    private void silentSelect(int slot) {
+        if (slot == selectedServerSlot()) return;
+        if (holdRestoreSlot < 0) {
+            holdRestoreSlot = CompatUtils.getSelectedSlot(mc.player.getInventory());
+            holdRestoreTick = tickCounter; // until restoreAfterHold says how long
+        }
+        sendSlotPacket(slot);
+    }
+
+    /** Ends a {@link #silentSelect}: back to the real slot after {@code hold-ticks}, or right away at 0. */
+    private void restoreAfterHold() {
+        if (holdRestoreSlot < 0) return;
+        int hold = holdTicks.get();
+        if (hold > 0) holdRestoreTick = Math.max(holdRestoreTick, tickCounter + hold);
+        else restoreSlot();
+    }
+
+    private void restoreSlot() {
+        if (holdRestoreSlot >= 0) sendSlotPacket(holdRestoreSlot);
+        holdRestoreSlot = -1;
+        serverSlot = -1;
     }
 
     /** True if {@code slot} holds a tool at least as fast on {@code state} as the one we'd pick for it. */
@@ -578,37 +709,34 @@ public class KekMine extends Module {
     }
 
     /**
-     * Keeps the parked (secondary) block's tool selected SERVER-SIDE while we wait for the server to finish it.
+     * Keeps the tool for {@code state} selected SERVER-SIDE for the next few ticks; called every tick for as
+     * long as it is needed.
      *
-     * Unlike every other break here, a parked block is not completed by a packet of ours: the server re-derives
-     * its progress every tick in {@code ServerPlayerInteractionManager#update} ->
-     * {@code continueMining}, and that recomputes {@code calcBlockBreakingDelta} from the item the player is
-     * holding AT THAT MOMENT — nothing about the break is accumulated. So under silent-swap, where the real
-     * (non-tool) slot is restored a few ticks after the break packets, the parked block makes essentially no
-     * progress and just sits there: it only pops the instant the player physically selects the pickaxe, because
-     * by then the elapsed tick count is enormous and {@code delta * (i + 1)} clears 1.0 in a single tick. That is
-     * exactly the "second block won't break until I swap" symptom, and it is why the old code got away with
-     * wrapping the parked block's (pointless) STOP in a silent swap — the swap, not the STOP, was doing the work.
-     *
-     * Re-armed every tick until the break is confirmed, so it survives the round trip at any ping.
+     * A parked block is not completed by a packet of ours: the server re-derives its progress every tick from
+     * the item the player is holding AT THAT MOMENT. So under silent-swap, where the real slot comes back a few
+     * ticks after the break packets, a parked block would make no progress without this. A silent break that
+     * is about to be hidden by a decoy needs it too: the decoy is only good once the tool is what the server
+     * has us holding.
      */
-    private void holdParkedTool(MineContext ctx) {
-        if (mc.player == null || ctx == null) return;
+    private void holdTool(BlockState state) {
+        if (mc.player == null) return;
+        if (!slotHoldsBestTool(selectedServerSlot(), state)) silentSelect(getBestToolSlotInHotbar(state));
+        if (holdRestoreSlot >= 0) holdRestoreTick = Math.max(holdRestoreTick, tickCounter + PARK_HOLD_TICKS);
+    }
 
-        int selected = selectedServerSlot();
-        if (slotHoldsBestTool(selected, ctx.state)) {
-            // Already the right tool server-side: just make sure a pending restore can't yank it away mid-break.
-            if (holdRestoreSlot >= 0) holdRestoreTick = Math.max(holdRestoreTick, tickCounter + PARK_HOLD_TICKS);
-            return;
-        }
-
-        int realSlot = holdRestoreSlot >= 0 ? holdRestoreSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
-        int bestSlot = getBestToolSlotInHotbar(ctx.state, true);
-        if (bestSlot == selected) return; // nothing better to hold
-
-        sendSlotPacket(bestSlot);
-        holdRestoreSlot = realSlot;
-        holdRestoreTick = tickCounter + PARK_HOLD_TICKS;
+    /**
+     * Whether a manual click on {@code pos} should be handled by KekMine, according to the list filter.
+     * Blocks that fail it are left to vanilla mining. Module-driven breaks (kek-nuker, echest-farmer, ...)
+     * call {@link #handleBlockClick} directly and are intentionally not filtered here.
+     */
+    public boolean passesListFilter(BlockPos pos) {
+        if (mc.world == null) return true;
+        Block block = mc.world.getBlockState(pos).getBlock();
+        return switch (listMode.get()) {
+            case Whitelist -> whitelist.get().contains(block);
+            case Blacklist -> !blacklist.get().contains(block);
+            case Disabled -> true;
+        };
     }
 
     public void onStartBreakingBlock(BlockPos pos) {
@@ -617,13 +745,13 @@ public class KekMine extends Module {
 
         if (notInRange(pos)) return;
         if (isMining(pos)) return;
-        boolean visible = visibleSwap.get();
-        handleBlockClick(pos, mc.world.getBlockState(pos), canSilentSwap() && !visible, visible);
+        handleBlockClick(pos, mc.world.getBlockState(pos), canSilentSwap());
     }
 
     public boolean isMining(BlockPos pos) {
         if (primary != null && primary.pos.equals(pos)) return true;
         if (secondary != null && secondary.pos.equals(pos)) return true;
+        for (MineContext ctx : awaiting) if (ctx.pos.equals(pos)) return true;
         return queue.contains(pos);
     }
 
@@ -632,17 +760,22 @@ public class KekMine extends Module {
     }
 
     public boolean idle() {
-        return primary == null && secondary == null && queue.isEmpty();
+        return primary == null && secondary == null && queue.isEmpty() && awaiting.isEmpty();
     }
 
-    /** True when a module (nuker / echest farmer) is driving breaks rather than a manual player click. */
+    /** True when echest farming is driving breaks (KekNuker drives breaks but honours silent-swap). */
     private boolean moduleDriving() {
-        return Modules.get().get(KekNuker.class).isActive() || false || false;
+        return getIsEchestFarming() || currentlyEchestFarming;
     }
 
-    /** Silent-swap is only ever allowed for manual clicks; module-driven breaks always hold the real tool. */
+    /** Silent-swap is allowed whenever the setting is on; only echest farming always holds the real tool. */
     public boolean canSilentSwap() {
         return silentSwap.get() && !moduleDriving();
+    }
+
+    /** Whether the user enabled KekMine's silent-swap setting (KekNuker mirrors this). */
+    public boolean isSilentSwapEnabled() {
+        return silentSwap.get();
     }
 
     /**
@@ -661,30 +794,17 @@ public class KekMine extends Module {
      *       sitting in {@code finishBlock}'s confirmation window has {@code currentlyMining == false}; parking
      *       it would send a SECOND STOP for a block the server is already destroying and burn the one parked
      *       slot on a corpse. At any ping above a tick that used to happen on every single cycle.</li>
+     *   <li>a decoy, with the primary's tool selected server-side, to hide the park from Grim.</li>
      * </ul>
      */
     private boolean canOpenSecondary() {
-        // Grim will not let us park twice back to back for a block that breaks slower than an instant but
-        // faster than a cooldown: the second park's block reliably fails to break. Alternating park / lone
-        // primary keeps every break landing, and measures out faster than eating the failures and retries.
-        if (alternate.get() && !parkAllowed) return false;
         return secondary == null
             && System.currentTimeMillis() >= secondarySlotFreeAt
             && primary != null
             && primary.currentlyMining
-            && primary.getProgress() < 1.0;
-    }
-
-    /**
-     * Opens a new break cycle, deciding up front whether it may double-break.
-     *
-     * Called wherever a primary is started from nothing. Reading {@link #parkedLastCycle} here and consuming
-     * it is what makes the alternation land on cycles rather than on blocks: only a cycle that ACTUALLY
-     * parked blocks the next one, so a run of lone breaks never needlessly forbids a double.
-     */
-    private void beginCycle() {
-        parkAllowed = !parkedLastCycle;
-        parkedLastCycle = false;
+            && primary.getProgress() < 1.0
+            && primary.hidden()
+            && toolSynced(primary);
     }
 
     /** Marks the secondary slot free, keeping it reserved for the grace period the server still needs. */
@@ -706,28 +826,22 @@ public class KekMine extends Module {
 
     public static void instantKekBlock(BlockPos pos) {
         if (pos == null || mc.player == null) return;
-        instantKekBlock(pos, kekStance.closestVisibleFace(pos),
-            kekStance.canSilentSwap() && !kekStance.visibleSwap.get(), kekStance.visibleSwap.get());
+        instantKekBlock(pos, kekStance.closestVisibleFace(pos), kekStance.canSilentSwap());
     }
 
     public static void instantKekBlock(BlockPos pos, Direction dir, boolean silent) {
-        boolean visible = kekStance.visibleSwap.get();
-        instantKekBlock(pos, dir, silent && !visible, visible);
-    }
-
-    public static void instantKekBlock(BlockPos pos, Direction dir, boolean silent, boolean visible) {
-        if (pos != null) kekStance.vanillaInstaBreak(pos, dir, silent && !visible, visible);
+        if (pos != null) kekStance.vanillaInstaBreak(pos, dir, silent);
     }
 
     /**
      * Breaks an insta-mineable block exactly the way vanilla {@code ClientPlayerInteractionManager} does: a
      * single sequenced START_DESTROY_BLOCK, with the block removed locally (full block-break lifecycle) inside
-     * the packet creator. NONE of the fast-break machinery (START offset, grim double-packet, break-threshold
-     * gating) touches insta blocks — they must follow normal block-breaking rules. This is self-contained so
+     * the packet creator. NONE of the fast-break machinery (decoys, break-threshold gating) touches insta
+     * blocks — they must follow normal block-breaking rules. This is self-contained so
      * it works whether it's driven by the mixin, the module tick, or (later) the nuker, without routing back
      * through the vanilla input methods (which our own mixin cancels).
      */
-    private void vanillaInstaBreak(BlockPos pos, Direction dir, boolean silent, boolean visible) {
+    private void vanillaInstaBreak(BlockPos pos, Direction dir, boolean silent) {
         if (mc.world == null || mc.player == null || mc.interactionManager == null) return;
         if (isMining(pos)) return;
         BlockState state = mc.world.getBlockState(pos);
@@ -735,42 +849,32 @@ public class KekMine extends Module {
 
         // Non-silent: vanilla breaks with the held item, so make sure a harvesting tool is actually in hand.
         // If not, swap this tick and let the next attack break it (don't drop the block).
-        if (!silent && !visible && !holdingBestTool(state)) {
+        if (!silent && !holdingBestTool(state)) {
             swapToBestTool(pos);
             if (!queue.contains(pos)) queue.addFirst(pos);
             return;
         }
 
-        if (visible) beginVisibleSwap(pos);
-
-        // Silent: select the best tool server-side for the break instant, then restore afterwards.
-        int restoreSlot = holdRestoreSlot >= 0 ? holdRestoreSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
-        int prevSlot = selectedServerSlot();
-        int bestSlot = silent ? getBestToolSlotInHotbar(state, true) : prevSlot;
-        boolean needSwap = silent && bestSlot != prevSlot;
-        if (needSwap) sendSlotPacket(bestSlot);
-
-        // Vanilla insta-break: predict the removal locally, then send the single START_DESTROY_BLOCK.
-        breakBlockLikeVanilla(pos, state);
-        sendSequencedAction(PlayerActionC2SPacket.Action.START_DESTROY_BLOCK, pos, dir);
-
-        if (needSwap) {
-            int hold = holdTicks.get();
-            if (hold > 0) {
-                holdRestoreSlot = restoreSlot;
-                holdRestoreTick = tickCounter + hold;
-            } else {
-                sendSlotPacket(prevSlot);
-                if (secondary == null) holdRestoreSlot = -1;
-            }
+        // Silent: the tool has to be settled server-side by the time the START arrives. Until then the block
+        // waits in the queue.
+        if (silent && needsSilentSettle(pos, state)) {
+            if (!queue.contains(pos)) queue.addFirst(pos.toImmutable());
+            return;
         }
 
-        
+        // Vanilla insta-break: predict the removal locally inside the packet creator, exactly like
+        // ClientPlayerInteractionManager#attackBlock, then send the single START_DESTROY_BLOCK.
+        mc.interactionManager.sendSequencedPacket(mc.world, sequence -> {
+            breakBlockLikeVanilla(pos, state);
+            return new PlayerActionC2SPacket(PlayerActionC2SPacket.Action.START_DESTROY_BLOCK, pos, dir, sequence);
+        });
+
+        if (silent) restoreAfterHold();
+
+        trackMinedStat(state);
         lastBlock = pos;
-        // Counts as a break for the cooldown: like vanilla, the next block waits out COOLDOWN_MS (insta breaks
-        // never burst, so they don't bypass it).
+        // Counts as a break for the cooldown: like vanilla, the next block waits it out.
         lastBreakTime = System.currentTimeMillis();
-        lastBreakBurst = false;
     }
 
     /**
@@ -790,21 +894,24 @@ public class KekMine extends Module {
 
     @Override
     public void onDeactivate() {
-        restoreVisibleSwap();
-        if (holdRestoreSlot >= 0) sendSlotPacket(holdRestoreSlot);
+        restoreSlot();
+        awaiting.clear();
+        slotPackets.clear();
+        lastInstantTick = -1;
+        lastTickEnvFactor = thisTickEnvFactor = 1.0f;
+        lastServerSlot = -1;
+        serverSlotSince = 0;
         primary = null;
         secondary = null;
         queue.clear();
         lastBlock = null;
-        holdRestoreSlot = -1;
         holdRestoreTick = -1;
-        serverSlot = -1;
         tickCounter = 0;
         lastBreakTime = 0L;
-        lastBreakBurst = false;
         secondarySlotFreeAt = 0L;
-        parkedLastCycle = false;
-        parkAllowed = true;
+        decoy = null;
+        nextDecoyScan = nextDecoyUpgrade = lastDecoyAt = 0L;
+        grimTarget = grimRemembered = null;
     }
 
     /**
@@ -814,56 +921,10 @@ public class KekMine extends Module {
      * Falls back to the current slot when nothing better exists. Uses {@link #canHarvest} (not raw
      * isSuitableFor) so fast non-"suitable" tools like shears on wool are still chosen.
      */
-    public int getBestToolSlotFor(BlockPos pos) {
-        if (mc.world == null || pos == null) return -1;
-        return getBestToolSlotInHotbar(mc.world.getBlockState(pos), true);
-    }
-
-    public boolean beginVisibleSwap(BlockPos pos) {
-        if (mc.player == null || mc.world == null || pos == null || mc.getNetworkHandler() == null) return false;
-        if (visibleRestoreSlot >= 0) restoreVisibleSwap();
-
-        int originalSlot = CompatUtils.getSelectedSlot(mc.player.getInventory());
-        int toolSlot = getBestToolSlotInHotbar(mc.world.getBlockState(pos), true);
-        if (toolSlot < 0 || toolSlot > 8) return false;
-        if (toolSlot == originalSlot) return true;
-
-        visibleRestoreSlot = originalSlot;
-        visibleToolSlot = toolSlot;
-        visibleRestoreAt = System.currentTimeMillis() + 75L;
-        CompatUtils.setSelectedSlot(mc.player.getInventory(), toolSlot);
-        sendSlotPacket(toolSlot);
-        return true;
-    }
-
-    public void tickVisibleSwap() {
-        if (visibleRestoreSlot >= 0 && System.currentTimeMillis() >= visibleRestoreAt) restoreVisibleSwap();
-    }
-
-    public void restoreVisibleSwapNow() {
-        restoreVisibleSwap();
-    }
-
-    private void restoreVisibleSwap() {
-        if (mc.player != null && visibleRestoreSlot >= 0
-            && CompatUtils.getSelectedSlot(mc.player.getInventory()) == visibleToolSlot) {
-            CompatUtils.setSelectedSlot(mc.player.getInventory(), visibleRestoreSlot);
-            sendSlotPacket(visibleRestoreSlot);
-        }
-        visibleRestoreSlot = -1;
-        visibleToolSlot = -1;
-        visibleRestoreAt = 0L;
-    }
-
     private int getBestToolSlotInHotbar(BlockState state) {
-        return getBestToolSlotInHotbar(state, false);
-    }
-
-    private int getBestToolSlotInHotbar(BlockState state, boolean preserveSelectedSlot) {
         if (mc.player == null) return 0;
-        int selectedSlot = CompatUtils.getSelectedSlot(mc.player.getInventory());
         float bestSpeed = 1.0f;
-        int bestSlot = selectedSlot;
+        int bestSlot = CompatUtils.getSelectedSlot(mc.player.getInventory());
 
         // hotbar first, so we never move an item we could just select
         for (int i = 0; i < 9; i++) {
@@ -892,65 +953,22 @@ public class KekMine extends Module {
             }
         }
         if (bestInvSlot != -1) {
-            int targetHotbar = selectedSlot;
-            if (preserveSelectedSlot) {
-                float slowestSpeed = Float.MAX_VALUE;
-                for (int h = 0; h < 9; h++) {
-                    if (h == selectedSlot) continue;
-                    ItemStack stack = mc.player.getInventory().getStack(h);
-                    if (stack.isEmpty()) {
-                        targetHotbar = h;
-                        break;
-                    }
-
-                    float speed = canHarvest(stack, state) ? stack.getMiningSpeedMultiplier(state) : 0f;
-                    if (speed < slowestSpeed) {
-                        slowestSpeed = speed;
-                        targetHotbar = h;
-                    }
-                }
-            } else {
-                for (int h = 0; h < 9; h++) {
-                    if (mc.player.getInventory().getStack(h).isEmpty()) {
-                        targetHotbar = h;
-                        break;
-                    }
-                }
-            }
-            if (mc.interactionManager != null) {
-                mc.interactionManager.clickSlot(mc.player.playerScreenHandler.syncId, bestInvSlot, targetHotbar, SlotActionType.SWAP, mc.player);
-            }
-            bestSlot = Math.max(0, Math.min(8, targetHotbar));
+            int hotbarSlot = moveItemstackToHotbar(mc.player.getInventory().getStack(bestInvSlot));
+            bestSlot = Math.max(0, Math.min(8, hotbarSlot));
         }
 
         return bestSlot;
     }
 
-    private static boolean isItemNotBrokenTool(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) return false;
-        if (!stack.isDamageable()) return true;
-        int minDur = kekStance != null ? kekStance.minToolDurability.get() : 25;
-        return (stack.getMaxDamage() - stack.getDamage()) > minDur;
-    }
-
     public void handleBlockClick(BlockPos pos, BlockState state, boolean silent) {
-        handleBlockClick(pos, state, silent, false);
-    }
-
-    public void handleBlockClick(BlockPos pos, BlockState state, boolean silent, boolean visible) {
         // Break from the face pointing toward our eyes, not a hardcoded UP — the server rejects digs against a
         // face it can't see us reaching, which was causing blocks to intermittently fail to break.
-        handleBlockClick(pos, state, closestVisibleFace(pos), silent, visible);
+        handleBlockClick(pos, state, closestVisibleFace(pos), silent);
     }
 
     public void handleBlockClick(BlockPos pos, BlockState state, Direction dir, boolean silent) {
-        handleBlockClick(pos, state, dir, silent, false);
-    }
-
-    public void handleBlockClick(BlockPos pos, BlockState state, Direction dir, boolean silent, boolean visible) {
         if (isMining(pos)) return;
-        if ((mc.player != null && mc.player.isUsingItem())) return;
-        silent = silent && !visible;
+        if (isEating()) return;
 
         if (primary != null && !(doubleBreak.get() && canOpenSecondary())) {
             if (!queue.contains(pos)) queue.addLast(pos);
@@ -964,77 +982,47 @@ public class KekMine extends Module {
                 if (!queue.contains(pos)) queue.addLast(pos);
                 return;
             }
-            if (!silent && !visible && !holdingBestTool(state)) {
+            if (!silent && !holdingBestTool(state)) {
                 // swap this tick, then break next tick with the tool actually held (don't drop the block)
                 swapToBestTool(pos);
                 if (!queue.contains(pos)) queue.addFirst(pos);
                 return;
             }
-            primary = new MineContext(pos, state, true, silent, visible);
-            beginCycle();
+            if (silent && needsSilentSettle(pos, state)) {
+                if (!queue.contains(pos)) queue.addFirst(pos);
+                return;
+            }
+            primary = new MineContext(pos, state, true, silent);
             sendStartPackets(pos, dir, primary);
         } else {
-            // Double-break handoff (gated by canOpenSecondary above): the early STOP parks the current primary
-            // in the server's failedToMine slot so it lets us start the next dig while that one keeps
-            // progressing. This is a protocol signal, not a real break, so it must NOT stamp the cooldown
-            // (use the raw send, not sendStop).
-            trace("PARK", primary.pos);
-            sendSequencedAction(PlayerActionC2SPacket.Action.STOP_DESTROY_BLOCK, primary.pos, closestVisibleFace(primary.pos));
-            secondary = primary.toSecondary();
-            if (secondary.silent) holdParkedTool(secondary);
-            primary = new MineContext(pos, state, true, silent, visible);
-            // The new primary starts out holding the secondary's tool. If that isn't its own tool, mine it with
-            // the held tool from the start so its predicted threshold matches what the server does.
-            if (!sameToolFor(primary.state, secondary.state)) primary.initMiningTool(secondary.miningTool);
-            // Does the NEXT cycle have to be a lone break? Only if this cycle's new primary is a FAST block.
-            // A slow block's offset burst inflates its server-side progress enough that its own STOP lands
-            // above the break threshold, so it never falls back on the single parked slot this park is
-            // occupying — obsidian and friends can double-break every cycle with nothing to alternate around.
-            // Read off the new primary because that is the block which sends a real STOP, and read it here
-            // rather than at creation because a tool conflict changes how long it will take.
-            parkedLastCycle = !burstPaced(primary);
-            sendStartPackets(primary.pos, dir, primary);
+            park(pos, state, dir, silent);
         }
     }
 
-    @EventHandler
-    private void onStartBreakingBlockEvent(StartBreakingBlockEvent event) {
-        if (mc.player == null || mc.world == null) return;
-        if (mc.player.isUsingItem()) return;
-        BlockPos pos = event.blockPos;
-        BlockState state = mc.world.getBlockState(pos);
-        if (state.isAir() || !BlockUtils.canBreak(pos)) return;
-        event.cancel();
-        boolean visible = visibleSwap.get();
-        boolean silent = canSilentSwap() && !visible;
-        if (BlockUtils.canInstaBreak(pos) || (silent && bestToolInstaBreaks(pos))) {
-            instantKekBlock(pos, event.direction, silent, visible);
-        } else {
-            handleBlockClick(pos, state, event.direction, silent, visible);
-        }
+    private void park(BlockPos pos, BlockState state, Direction dir, boolean silent) {
+        trace("PARK", primary.pos);
+        hideStop(primary.pos);
+        sendSequencedAction(PlayerActionC2SPacket.Action.STOP_DESTROY_BLOCK, primary.pos, closestVisibleFace(primary.pos));
+        secondary = primary.toSecondary();
+        primary = new MineContext(pos, state, true, silent);
+        // The new primary starts out holding the secondary's tool. If that isn't its own tool, mine it with
+        // the held tool from the start so its predicted threshold matches what the server does.
+        if (!sameToolFor(primary.state, secondary.state)) primary.initMiningTool(secondary.miningTool);
+        sendStartPackets(primary.pos, dir, primary);
     }
 
     @EventHandler
     private void onTick(TickEvent.Pre event) {
-        tickVisibleSwap();
         if (mc.player == null || mc.world == null) return;
         tickCounter++;
         lastTickEnvFactor = thisTickEnvFactor;
         thisTickEnvFactor = environmentFactor();
-        if (holdRestoreSlot >= 0 && tickCounter >= holdRestoreTick
-            && primary == null && secondary == null && queue.isEmpty()) {
-            sendSlotPacket(holdRestoreSlot);
-            holdRestoreSlot = -1;
-            holdRestoreTick = -1;
-        }
-        if ((mc.player != null && mc.player.isUsingItem()) || mc.player.isUsingItem()) return;
+        if (holdRestoreSlot >= 0 && tickCounter >= holdRestoreTick) restoreSlot();
+        trackServerSlot();
+        tickAwaiting();
+        if (isEating() || mc.player.isUsingItem()) return;
 
         fillContextsFromQueue();
-
-        // Fast break: send the offset burst for any SLOW context (predicted break time > COOLDOWN_MS) once the
-        // cooldown has elapsed since the last break — this is what lets us immediately start the next block when
-        // this one finishes. Fast blocks don't burst; they're paced by the cooldown in finishBlock instead.
-        pumpOffset(primary);
 
         // The secondary is the older break and owns the held tool, so it progresses with its own tool. When the
         // primary needs a DIFFERENT tool we can only hold one at a time, so the primary is mined (and predicted)
@@ -1054,28 +1042,44 @@ public class KekMine extends Module {
                 // tool and predict its speed / threshold accordingly, matching what the server actually does.
                 // Its own-best-tool threshold would be wrong here and cause rejected / never-breaking blocks.
                 primary.setMiningTool(secondary.miningTool);
-                if (primary.getProgress() >= 1.0) finishBlock(primary);
-            } else if (!primary.silent && !primary.visibleSwap && !holdingBestTool(primary.state)) {
+                // A silent primary waits for its own tool instead: both would be selecting theirs server-side.
+                if ((!primary.silent || !primary.currentlyMining) && readyToFinish(primary)) finishBlock(primary);
+            } else if (!primary.silent && !holdingBestTool(primary.state)) {
                 // Secondary just broke but we're still holding its tool. If the primary is already done with
                 // that tool, finish it now; otherwise swap to the primary's own tool for the rest of the break.
-                if (primary.getProgress() >= 1.0) finishBlock(primary);
+                if (readyToFinish(primary)) finishBlock(primary);
                 else swapToBestTool(primary.pos);
             } else {
                 // Holding the primary's own tool: switch it back to its best tool (rebasing progress off any
                 // conflict tool) and mine normally.
                 primary.setMiningTool(bestUsableTool(primary.state));
-                if (primary.getProgress() >= 1.0) finishBlock(primary);
+                if (readyToFinish(primary)) finishBlock(primary);
             }
         }
 
         updateMiningContexts();
 
         // Handle rebreak if allowed and not busy breaking other blocks
-        if (autoRebreak.get() && lastBlock != null && primary == null && secondary == null && queue.isEmpty() && !notInRange(lastBlock)) {
-            boolean visible = visibleSwap.get();
-            rebreakLastBlock(new MineContext(lastBlock, mc.world.getBlockState(lastBlock), true,
-                canSilentSwap() && !visible, visible), canSilentSwap() && !visible);
+        if (autoRebreak.get() && lastBlock != null && idle() && !notInRange(lastBlock)) {
+            rebreakLastBlock(lastBlock, mc.world.getBlockState(lastBlock), canSilentSwap());
         }
+    }
+
+    /**
+     * Whether the primary's STOP may go out now. A silent break first gets its tool selected server-side and
+     * waits for it to settle, decoy or not. A break that is hidden from Grim also waits for its tool to be what
+     * the server has us holding, with its Efficiency synced, because the decoy is rated with that.
+     */
+    private boolean readyToFinish(MineContext ctx) {
+        // A finished context is only waiting for its confirmation (or timeout) in finishBlock.
+        if (!ctx.currentlyMining) return true;
+        boolean settle = ctx.silent && !ctx.isInstaBreakable;
+        if (settle && ctx.ticksLeft() <= SETTLE_TICKS) holdTool(ctx.state);
+        if (ctx.getProgress() < 1.0) return false;
+        if (settle && !toolSettled()) return false;
+        if (!ctx.hidden() || toolSynced(ctx)) return true;
+        // Never synced: once the block is mined in full there is nothing left to hide.
+        return ctx.rawProgress() >= 1.0f;
     }
 
     private void updateMiningContexts() {
@@ -1097,15 +1101,17 @@ public class KekMine extends Module {
             if (!canStart()) return;
             BlockPos pos = queue.pollFirst();
             BlockState state = mc.world.getBlockState(pos);
-            boolean visible = visibleSwap.get();
-            boolean silent = canSilentSwap() && !visible;
-            if (!silent && !visible && !holdingBestTool(state)) {
+            boolean silent = canSilentSwap();
+            if (!silent && !holdingBestTool(state)) {
                 swapToBestTool(pos);
                 queue.addFirst(pos); // don't drop the block while we spend this tick swapping tools
                 return;
             }
-            primary = new MineContext(pos, state, true, silent, visible);
-            beginCycle();
+            if (silent && needsSilentSettle(pos, state)) {
+                queue.addFirst(pos); // it breaks on its START, so the tool has to be settled by then
+                return;
+            }
+            primary = new MineContext(pos, state, true, silent);
             sendStartPackets(primary.pos, closestVisibleFace(primary.pos), primary);
             // Falls through to the handoff below ON PURPOSE: if more blocks are waiting, this one is parked in
             // the SAME tick it started and the next block becomes the primary. A park only registers while it
@@ -1113,61 +1119,184 @@ public class KekMine extends Module {
             // once the slot happens to free up.
         }
 
-        if (!queue.isEmpty() && doubleBreak.get() && canOpenSecondary()) {
-            // IMPORTANT, THIS TELLS THE SERVER: WE ARE DONE, IT ALLOWS US TO DOUBLE-MINE — it parks the block
-            // in the server's single failedToMine slot, which is why canOpenSecondary() must confirm that slot
-            // is actually free first. It's a protocol signal, not a real break, so it must NOT stamp the
-            // cooldown (raw send, not sendStop).
-            trace("PARK", primary.pos);
-            sendSequencedAction(PlayerActionC2SPacket.Action.STOP_DESTROY_BLOCK, primary.pos, closestVisibleFace(primary.pos));
+        // The primary is gone already if it was finished in the tick it started.
+        if (primary == null || queue.isEmpty() || !doubleBreak.get()) return;
 
+        // A silent primary is parked with its tool selected server-side, which takes a tick or two to settle.
+        if (primary.silent && primary.currentlyMining && secondary == null && primary.hidden()) holdTool(primary.state);
+
+        if (canOpenSecondary()) {
             BlockPos nextPos = queue.pollFirst();
-            BlockState nextState = mc.world.getBlockState(nextPos);
-            secondary = primary.toSecondary();
-            if (secondary.silent) holdParkedTool(secondary);
-            boolean visible = visibleSwap.get();
-            primary = new MineContext(nextPos, nextState, true, canSilentSwap() && !visible, visible);
-            // The new primary starts out holding the secondary's tool. If that isn't its own tool, mine it with
-            // the held tool from the start so its predicted threshold matches what the server does.
-            if (!sameToolFor(primary.state, secondary.state)) primary.initMiningTool(secondary.miningTool);
-            // Does the NEXT cycle have to be a lone break? Only if this cycle's new primary is a FAST block.
-            // A slow block's offset burst inflates its server-side progress enough that its own STOP lands
-            // above the break threshold, so it never falls back on the single parked slot this park is
-            // occupying — obsidian and friends can double-break every cycle with nothing to alternate around.
-            // Read off the new primary because that is the block which sends a real STOP, and read it here
-            // rather than at creation because a tool conflict changes how long it will take.
-            parkedLastCycle = !burstPaced(primary);
-            sendStartPackets(primary.pos, closestVisibleFace(primary.pos), primary);
+            park(nextPos, mc.world.getBlockState(nextPos), closestVisibleFace(nextPos), canSilentSwap());
         }
     }
 
     private void sendStartPackets(BlockPos pos, Direction dir) {
-        if (grimBypass.get()) {
-            sendSequencedAction(PlayerActionC2SPacket.Action.STOP_DESTROY_BLOCK, pos, dir);
-        }
+        BlockState state = mc.world.getBlockState(pos);
         sendSequencedAction(PlayerActionC2SPacket.Action.START_DESTROY_BLOCK, pos, dir);
+        if (state.isAir()) return;
+        // What Grim makes of this START: FastBreak times it unless the held item breaks the block at once,
+        // WrongBreak remembers it unless some hotbar item does.
+        float env = environmentFactor();
+        float efficiency = (float) mc.player.getAttributeValue(miningEfficiencyAttribute());
+        if (grimDelta(state, pos, serverHeldStack(), env, efficiency) < 1.0f) grimTarget = pos;
+        boolean hotbarInstant = false;
+        for (int i = 0; i < 9 && !hotbarInstant; i++) {
+            hotbarInstant = grimDelta(state, pos, mc.player.getInventory().getStack(i), env, efficiency) >= 1.0f;
+        }
+        if (!hotbarInstant) grimRemembered = pos;
     }
 
-    /** "START offset": an extra START_DESTROY_BLOCK at the fake Y=1337 position (same X/Z) — the fast-break bypass. */
-    private void sendStartOffset(BlockPos pos, Direction dir) {
-        sendSequencedAction(PlayerActionC2SPacket.Action.START_DESTROY_BLOCK, new BlockPos(pos.getX(), OFFSET_Y, pos.getZ()), dir);
-    }
-
-    /** STOP for a break, also stamping {@link #lastBreakTime} so the COOLDOWN_MS gate resets from this break. */
     private void sendStop(BlockPos pos, Direction dir) {
+        boolean hid = hideStop(pos);
+        if (!hid) trace("NO-DECOY", pos);
         sendSequencedAction(PlayerActionC2SPacket.Action.STOP_DESTROY_BLOCK, pos, dir);
-        lastBreakTime = System.currentTimeMillis();
+        grimRemembered = pos;
+        if (!hid) lastBreakTime = System.currentTimeMillis();
+    }
+
+    // --- decoy ----------------------------------------------------------------------------------------------
+
+    /** Whether a STOP for {@code pos}, sent while holding {@code tool}, can be hidden from Grim's FastBreak. */
+    private boolean canHide(BlockPos pos, ItemStack tool) {
+        if (!pos.equals(grimRemembered)) return false;
+        BlockPos found = findDecoy(tool);
+        return found != null && (slowFor(mc.world.getBlockState(found), found, tool, efficiencyBonus(tool)) || canSwitchSlots());
+    }
+
+    /** Whether the slot switch there and back that some decoys need still fits the slot packet budget. */
+    private boolean canSwitchSlots() {
+        long since = System.currentTimeMillis() - 1000;
+        while (!slotPackets.isEmpty() && slotPackets.peekFirst() < since) slotPackets.pollFirst();
+        return slotPackets.size() + 2 <= SLOT_PACKETS_PER_SECOND;
+    }
+
+    private boolean hideStop(BlockPos pos) {
+        // After a decoy START this STOP is only one WrongBreak expects if the block it remembers is ours.
+        if (!pos.equals(grimRemembered)) return false;
+        if (grimTarget != null && !grimTarget.equals(pos) && System.currentTimeMillis() - lastDecoyAt < 1000) return true;
+        return sendDecoyStart();
+    }
+
+    public boolean sendDecoyStart() {
+        if (mc.player == null || mc.world == null) return false;
+        ItemStack held = serverHeldStack();
+        if (!efficiencySynced(held)) return false;
+        BlockPos pos = findDecoy(held);
+        if (pos == null) return false;
+
+        BlockState state = mc.world.getBlockState(pos);
+        float efficiency = efficiencyBonus(held);
+        int from = selectedServerSlot(), slowSlot = -1;
+        if (!slowFor(state, pos, held, efficiency)) {
+            // The held item breaks it at once, so the START has to come from a slot that doesn't. Away and back
+            // between two server ticks: the server never sees the tool leave the hand.
+            for (int i = 0; i < 9 && slowSlot < 0; i++) {
+                if (slowFor(state, pos, mc.player.getInventory().getStack(i), efficiency)) slowSlot = i;
+            }
+            if (slowSlot < 0 || !canSwitchSlots()) return false;
+            slotPackets.addLast(System.currentTimeMillis());
+            slotPackets.addLast(System.currentTimeMillis());
+            mc.getNetworkHandler().sendPacket(new UpdateSelectedSlotC2SPacket(slowSlot));
+        }
+        // Grim's PositionBreakA rejects a face that points away from our eyes.
+        sendSequencedAction(PlayerActionC2SPacket.Action.START_DESTROY_BLOCK, pos, KekNuker.closestFace(mc.player.getEyePos(), pos));
+        if (slowSlot >= 0) mc.getNetworkHandler().sendPacket(new UpdateSelectedSlotC2SPacket(from));
+
+        grimTarget = pos;
+        lastDecoyAt = System.currentTimeMillis();
+        trace("DECOY", pos);
+        return true;
+    }
+
+    /** Not an instant break with {@code stack} even on the ground and out of water. */
+    private static boolean slowFor(BlockState state, BlockPos pos, ItemStack stack, float efficiency) {
+        return grimDelta(state, pos, stack, 1.0f, efficiency) < 1.0f;
+    }
+
+    private int decoyRating(BlockState state, BlockPos pos, ItemStack held) {
+        // Air clears FastBreak's target instead of moving it, liquids flag AirLiquidBreak.
+        if (state.isAir() || !state.getFluidState().isEmpty() || state.getHardness(mc.world, pos) < 0) return 0;
+        // Instant for a hotbar item even at the slowest we may be rated at.
+        float env = Math.min(environmentFactor(), lastTickEnvFactor), efficiency = efficiencyBonus(held);
+        boolean instant = false, slow = false;
+        for (int i = 0; i < 9; i++) {
+            ItemStack stack = mc.player.getInventory().getStack(i);
+            if (grimDelta(state, pos, stack, env, efficiency) >= 1.0f) instant = true;
+            if (slowFor(state, pos, stack, efficiency)) slow = true;
+        }
+        if (!instant) return 0;
+        if (slowFor(state, pos, held, efficiency)) return DECOY_DIRECT;
+        return slow ? DECOY_SWAP : 0;
+    }
+
+    private boolean farEnough(BlockPos pos) {
+        return mc.player.getEyePos().squaredDistanceTo(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)
+            >= DECOY_MIN_DISTANCE * DECOY_MIN_DISTANCE;
+    }
+
+    private BlockPos findDecoy(ItemStack held) {
+        if (mc.player == null || mc.world == null) return null;
+        long now = System.currentTimeMillis();
+        int rating = decoy != null && farEnough(decoy) ? decoyRating(mc.world.getBlockState(decoy), decoy, held) : 0;
+        if (rating == 0) decoy = null;
+        if (rating == DECOY_DIRECT || (rating == DECOY_SWAP && now < nextDecoyUpgrade)) return decoy;
+        if (rating == 0 && now < nextDecoyScan) return null;
+        nextDecoyUpgrade = now + DECOY_UPGRADE_MS;
+
+        // How well a block suits depends on its state alone, so rate each state once.
+        Map<BlockState, Integer> rated = new IdentityHashMap<>();
+        BlockPos[] fallback = {decoy};
+        BlockPos direct = null;
+        int chunkX = mc.player.getBlockX() >> 4, chunkZ = mc.player.getBlockZ() >> 4;
+        for (int ring = 0; ring <= DECOY_CHUNK_RADIUS && direct == null; ring++) {
+            for (int dx = -ring; dx <= ring && direct == null; dx++) {
+                for (int dz = -ring; dz <= ring && direct == null; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) continue;
+                    direct = findDecoyInChunk(chunkX + dx, chunkZ + dz, held, rated, fallback);
+                }
+            }
+        }
+        decoy = direct != null ? direct : fallback[0];
+        if (decoy == null) nextDecoyScan = now + DECOY_SCAN_MS;
+        return decoy;
     }
 
     /**
-     * Sends the {@link #OFFSET_BURST}-packet offset burst for {@code ctx} — but ONLY for blocks that take
-     * longer than {@link #COOLDOWN_MS} to mine. A slow block's burst (fired once the cooldown has elapsed since
-     * the last break) bypasses the inter-mine cooldown, letting us start the next primary/secondary the instant
-     * this one finishes. Fast blocks never burst; instead they impose the cooldown on the NEXT start (see
-     * {@link #canStart()}). Insta-break blocks are vanilla-handled and never reach here.
+     * A {@link #DECOY_DIRECT} decoy in one chunk, or null. The first {@link #DECOY_SWAP} one goes into
+     * {@code fallback} if that is still empty. Sections whose palette holds nothing of use are skipped unread.
      */
-    private void pumpOffset(MineContext ctx) {
-        if (needsBurst(ctx) && System.currentTimeMillis() - ctx.startTime > COOLDOWN_MS) fireOffsetBurst(ctx);
+    private BlockPos findDecoyInChunk(int chunkX, int chunkZ, ItemStack held, Map<BlockState, Integer> rated, BlockPos[] fallback) {
+        WorldChunk chunk = mc.world.getChunkManager().getWorldChunk(chunkX, chunkZ);
+        if (chunk == null) return null;
+
+        BlockPos.Mutable pos = new BlockPos.Mutable(chunkX << 4, chunk.getBottomY(), chunkZ << 4);
+        ToIntFunction<BlockState> rate = state -> {
+            Integer known = rated.get(state);
+            if (known == null) rated.put(state, known = decoyRating(state, pos, held));
+            return known;
+        };
+        ChunkSection[] sections = chunk.getSectionArray();
+        for (int i = 0; i < sections.length; i++) {
+            ChunkSection section = sections[i];
+            if (section == null || section.isEmpty()) continue;
+            int least = fallback[0] == null ? DECOY_SWAP : DECOY_DIRECT;
+            if (!section.hasAny(state -> rate.applyAsInt(state) >= least)) continue;
+            int baseY = chunk.getBottomY() + (i << 4);
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        int rating = rate.applyAsInt(section.getBlockState(x, y, z));
+                        if (rating == 0 || (rating == DECOY_SWAP && fallback[0] != null)) continue;
+                        pos.set((chunkX << 4) + x, baseY + y, (chunkZ << 4) + z);
+                        if (!farEnough(pos)) continue;
+                        if (rating == DECOY_DIRECT) return pos.toImmutable();
+                        fallback[0] = pos.toImmutable();
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     /** Debug trace of the break packet sequence, so a failing chain can be read off the log directly. */
@@ -1175,140 +1304,58 @@ public class KekMine extends Module {
         if (!debug.get()) return;
         info("Tick: %d %s %s [PRIM=%s SEC=%s Q=%d]".formatted(
             tickCounter, what, pos == null ? "-" : pos.toShortString(),
-            primary == null ? "-" : primary.pos.toShortString() + (primary.burstSent ? "*" : ""),
-            secondary == null ? "-" : secondary.pos.toShortString() + (secondary.burstSent ? "*" : ""),
+            primary == null ? "-" : primary.pos.toShortString(),
+            secondary == null ? "-" : secondary.pos.toShortString(),
             queue.size()));
     }
 
-    /** Whether {@code ctx} is a block that still owes an offset burst. */
-    private boolean needsBurst(MineContext ctx) {
-        return ctx != null && !ctx.burstSent && burstPaced(ctx);
-    }
-
-    /**
-     * Whether {@code ctx} is slow enough to be carried by an offset burst rather than by the inter-mine
-     * cooldown — the {@link #COOLDOWN_MS} split that {@link #pumpOffset} paces on, asked without regard to
-     * whether the burst has gone out yet.
-     */
-    private boolean burstPaced(MineContext ctx) {
-        if (ctx == null || ctx.isInstaBreakable) return false;
-        return ctx.predictedBreakMillis() >= COOLDOWN_MS; // below this a block gets no burst, just the cooldown
-    }
-
-    /**
-     * Fires the burst immediately, ignoring the {@link #COOLDOWN_MS} pacing gate in {@link #pumpOffset}.
-     *
-     * The gate exists to pace bursts, but it must never swallow one entirely: a block only ever gets its burst
-     * while it is the PRIMARY (pumpOffset is never called for the secondary), so a primary that gets parked
-     * into the secondary slot before the gate opens can never catch up — it stays un-burst for the rest of its
-     * life and simply never breaks. That is exactly what happened to the third block of a four-block chain: the
-     * first two start while lastBreakTime is still 0 and burst for free, then the first real break stamps
-     * lastBreakTime and muzzles the next primary for a full cooldown — longer than the ~50-100ms that primary
-     * survives before the freed secondary slot claims it.
-     */
-    private void fireOffsetBurst(MineContext ctx) {
-        if (ctx == null || mc.player == null) return;
-        // The burst targets the out-of-reach y=OFFSET_Y position, so the face is irrelevant — no need for the
-        // (raycast-backed) visible-face lookup here; the cheap geometric face is fine.
-        Direction dir = KekNuker.closestFace(mc.player.getEyePos(), ctx.pos);
-        for (int i = 0; i < OFFSET_BURST; i++) sendStartOffset(ctx.pos, dir);
-        ctx.burstSent = true;
-        trace("BURST", ctx.pos);
-    }
-
-    /**
-     * Whether a NEW block is allowed to START breaking yet. After a break we honour the vanilla inter-mine
-     * cooldown ({@link #COOLDOWN_MS}) — the next block can't start until it elapses — UNLESS the finished block
-     * sent an offset burst, which bypasses the cooldown and lets the next block start immediately. So slow
-     * blocks (which burst) chain with no gap, while fast blocks make the next block wait out the cooldown.
-     */
     private boolean canStart() {
         return System.currentTimeMillis() - lastBreakTime > 275;
     }
 
     /**
-     * Sends START for a context. When the block breaks on START (silent + instant-breakable) the START is
-     * wrapped in a silent tool swap, so the correct tool is selected server-side at the exact moment the
-     * server processes the break. Without this the server sees the wrong tool, never breaks the block, and
-     * the client-side prediction leaves a ghost.
-     *
-     * The swap is skipped when the tool already in hand breaks the block in one tick ({@code heldInstaBreakable}):
-     * no swap is needed, and swapping anyway would race the single-tick break and leave a ghost.
-     *
-     * For non-insta breaks the START is immediately followed by a single "START offset" (fake Y=1337) — the
-     * first step of the fast-break sequence.
+     * Sends START for a context. A silent block that breaks on its START needs its tool settled server-side
+     * already; the callers see to that with {@link #needsSilentSettle}, all that is left here is giving the
+     * real slot back.
      */
     private void sendStartPackets(BlockPos pos, Direction dir, MineContext ctx) {
         trace("START", pos);
-        // A parked secondary needs the server to keep using its tool while the new primary starts.
-        // The primary is predicted with that same tool until the secondary completes.
-        if (ctx.isPrimary && secondary != null && ctx.silent) {
-            sendStartPackets(pos, dir);
-            if (!ctx.isInstaBreakable && !ctx.initialOffsetSent) {
-                sendStartOffset(pos, dir);
-                ctx.initialOffsetSent = true;
-            }
-            return;
-        }
-
-        if (!ctx.silent || ctx.heldInstaBreakable) {
-            sendStartPackets(pos, dir);
-            if (!ctx.isInstaBreakable && !ctx.initialOffsetSent) {
-                sendStartOffset(pos, dir);
-                ctx.initialOffsetSent = true;
-            }
-            return;
-        }
-
-        int restoreSlot = holdRestoreSlot >= 0 ? holdRestoreSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
-        int prevSlot = selectedServerSlot();
-        int bestSlot = getBestToolSlotInHotbar(ctx.state, true);
-        boolean needSwap = bestSlot != prevSlot;
-
-        if (needSwap) sendSlotPacket(bestSlot);
-        sendStartPackets(pos, dir); // START breaks the block server-side while the tool is held
-        if (needSwap) {
-            holdRestoreSlot = restoreSlot;
-            holdRestoreTick = Integer.MAX_VALUE;
-        }
-        if (!ctx.isInstaBreakable && !ctx.initialOffsetSent) {
-            sendStartOffset(pos, dir);
-            ctx.initialOffsetSent = true;
+        sendStartPackets(pos, dir);
+        ctx.hiddenTick = -1; // what Grim remembers just changed
+        if (ctx.isInstaBreakable) {
+            if (ctx.silent) restoreAfterHold();
+        } else if (finishesOnStart(ctx)) {
+            lastInstantTick = tickCounter;
+            finishBlock(ctx);
         }
     }
 
-    private void rebreakLastBlock(MineContext ctx, boolean silent) {
+    /**
+     * Whether the STOP can go out together with the START: the server counts the tick the START arrives in, so
+     * one tick of mining already reaching the threshold is enough (stone with an Efficiency V netherite pickaxe
+     * is at 0.78). Only with a decoy, as no STOP comes earlier than this one.
+     */
+    private boolean finishesOnStart(MineContext ctx) {
+        return ctx == primary
+            && tickCounter != lastInstantTick
+            && (secondary == null || sameToolFor(ctx.state, secondary.state))
+            && ctx.getPerTickDelta() >= breakThreshold.get().floatValue()
+            && ctx.hidden()
+            && toolSynced(ctx)
+            && (!ctx.silent || toolSettled());
+    }
+
+    private void rebreakLastBlock(BlockPos pos, BlockState state, boolean silent) {
         if (mc.world == null || mc.player == null) return;
-        Direction dir = closestVisibleFace(ctx.pos);
-        int restoreSlot = holdRestoreSlot >= 0 ? holdRestoreSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
-        int prevSlot = selectedServerSlot();
-        int bestSlot = silent ? getBestToolSlotInHotbar(ctx.state, true) : prevSlot;
-        boolean needSwap = silent && bestSlot != prevSlot;
+        if (silent) holdTool(state); // the server checks progress against the held item
+        if (!hideStop(pos)) return;
+        sendSequencedAction(PlayerActionC2SPacket.Action.STOP_DESTROY_BLOCK, pos, closestVisibleFace(pos));
 
-        if (ctx.visibleSwap) beginVisibleSwap(ctx.pos);
-        if (needSwap) sendSlotPacket(bestSlot);
-        // A single STOP is enough to rebreak: a block we're allowed to rebreak is one the server still
-        // considers mid-destroy, so it always breaks instantly regardless of its hardness. No START needed.
-        // Raw send, not sendStop: this fires every idle tick, and stamping lastBreakTime each time would keep
-        // canStart() false forever and stall the queue. Only a STOP that actually hits a block counts as a break.
-        sendSequencedAction(PlayerActionC2SPacket.Action.STOP_DESTROY_BLOCK, ctx.pos, dir);
-        if (!ctx.state.isAir()) lastBreakTime = System.currentTimeMillis();
-        if (needSwap) {
-            int hold = holdTicks.get();
-            if (hold > 0) {
-                holdRestoreSlot = restoreSlot;
-                holdRestoreTick = tickCounter + hold;
-            } else {
-                sendSlotPacket(prevSlot);
-                if (secondary == null) holdRestoreSlot = -1;
-            }
-        }
-
-        // Since the rebreak is always instant, predict the removal client-side for an instant feel (and to
-        // stop re-firing every tick) unless we're trusting server validation.
-        if (!validateBreak.get() && !ctx.state.isAir()) {
-            mc.world.syncWorldEvent(2001, ctx.pos, Block.getRawIdFromState(ctx.state));
-            mc.world.setBlockState(ctx.pos, Blocks.AIR.getDefaultState(), 3);
+        // The rebreak is always instant, so predict the removal client-side (which also stops it from
+        // re-firing every tick) unless we're trusting server validation.
+        if (!validateBreak.get() && !state.isAir()) {
+            mc.world.syncWorldEvent(2001, pos, Block.getRawIdFromState(state));
+            mc.world.setBlockState(pos, Blocks.AIR.getDefaultState(), 3);
         }
     }
 
@@ -1322,7 +1369,6 @@ public class KekMine extends Module {
 
             ctx.currentlyMining = false;
             ctx.finishedAtTick = tickCounter;
-            lastBreakBurst = ctx.burstSent;
             trace(ctx.isPrimary ? "FINISH-P" : "FINISH-S", ctx.pos);
 
             Direction face = closestVisibleFace(ctx.pos);
@@ -1334,38 +1380,19 @@ public class KekMine extends Module {
                 // block never breaks at all. It only ever appeared to work for a block parked ~1 tick after it
                 // started, where our (stale) prediction happened to land just after the real completion.
                 // All we send is the tool: the server's own completion tick reads the HELD item (see
-                // holdParkedTool), so under silent-swap the parked block never progresses without it.
-                if (ctx.visibleSwap) beginVisibleSwap(ctx.pos);
-                else if (ctx.silent) holdParkedTool(ctx);
-                lastBreakTime = System.currentTimeMillis();
+                // holdTool), so under silent-swap the parked block never progresses without it. Grim sees
+                // no packet for this break, so it starts no cooldown either.
+                if (ctx.silent) holdTool(ctx.state);
             } else if (ctx.silent && ctx.isInstaBreakable) {
                 // silent + insta: the break already fired on the START packet with the tool held (see the
                 // sendStartPackets overload). Sending another swap/STOP here would double-fire and desync, so
                 // there's nothing to send — just fall through to the predicted removal below.
                 lastBreakTime = System.currentTimeMillis();
             } else if (ctx.silent) {
-                // Keep the tool selected from START through STOP so the server accumulates valid progress.
-                int restoreSlot = holdRestoreSlot >= 0 ? holdRestoreSlot : CompatUtils.getSelectedSlot(mc.player.getInventory());
-                int prevSlot = selectedServerSlot();
-                int bestSlot = getBestToolSlotInHotbar(ctx.state, true);
-                boolean needSwap = bestSlot != prevSlot;
-
-                if (needSwap) sendSlotPacket(bestSlot);
+                // silent non-insta: select the tool, send the break while holding it, then restore.
+                silentSelect(getBestToolSlotInHotbar(ctx.state));
                 sendStop(ctx.pos, face);
-                if (needSwap || holdRestoreSlot >= 0) {
-                    int hold = holdTicks.get();
-                    if (hold > 0 || secondary != null) {
-                        holdRestoreSlot = restoreSlot;
-                        holdRestoreTick = secondary != null ? Integer.MAX_VALUE : tickCounter + hold;
-                    } else {
-                        sendSlotPacket(prevSlot);
-                        holdRestoreSlot = -1;
-                        holdRestoreTick = -1;
-                    }
-                }
-            } else if (ctx.visibleSwap) {
-                beginVisibleSwap(ctx.pos);
-                sendStop(ctx.pos, face);
+                restoreAfterHold();
             } else {
                 // non-silent: hold the tool this block was actually mined with, then send the break. During a
                 // tool conflict that's the secondary's held tool (already in hand), so we must NOT yank it away
@@ -1384,6 +1411,14 @@ public class KekMine extends Module {
             }
 
             lastBlock = ctx.pos;
+
+            // The server handles our packets in order, so the next START may go out while this STOP is still
+            // being confirmed. Free the slot now, or every block costs a round trip on top.
+            if (ctx == primary) {
+                awaiting.add(ctx);
+                primary = null;
+                return;
+            }
         }
 
         // Only clear the slot once the block truly broke; a timeout fallback prevents a block that
@@ -1391,25 +1426,40 @@ public class KekMine extends Module {
         boolean broke = isBlockGone(ctx.pos);
         // The server finishes a parked block on its own timer, with whatever tool is held on that tick, so the
         // hold has to stay armed for the whole confirmation window — not just the tick we gave up on it.
-        if (!broke && !ctx.isPrimary && ctx.silent) holdParkedTool(ctx);
+        if (!broke && !ctx.isPrimary && ctx.silent) holdTool(ctx.state);
         int timeout = ctx.isPrimary ? FINISH_TIMEOUT_TICKS : SECONDARY_TIMEOUT_TICKS;
         if (broke || tickCounter - ctx.finishedAtTick >= timeout) {
             trace(broke ? "CONFIRMED" : "TIMEOUT", ctx.pos);
             if (ctx == primary) primary = null;
             else if (ctx == secondary) releaseSecondarySlot(broke);
-            // break sound: only when the block actually broke — never on a timeout/rejected break, which
-            // was previously firing the sound early even though nothing was destroyed.
-            if (broke) {
-                BlockSoundGroup sg = ctx.state.getSoundGroup();
-                mc.world.playSound(mc.player, ctx.pos, sg.getBreakSound(), SoundCategory.BLOCKS, (sg.getVolume() + 1.0F) / 2.0F, sg.getPitch() * 0.8F);
-                
-            }
+            if (broke) onBroken(ctx);
         }
+    }
+
+    /** Follows the breaks whose slot was freed on their STOP, until the server confirms them or they time out. */
+    private void tickAwaiting() {
+        awaiting.removeIf(ctx -> {
+            boolean broke = isBlockGone(ctx.pos);
+            if (!broke && tickCounter - ctx.finishedAtTick < FINISH_TIMEOUT_TICKS) return false;
+            trace(broke ? "CONFIRMED" : "TIMEOUT", ctx.pos);
+            if (broke) onBroken(ctx);
+            return true;
+        });
+    }
+
+    /** Break sound and stats; only for a block that actually broke, never on a timeout or a rejected break. */
+    private void onBroken(MineContext ctx) {
+        BlockSoundGroup sg = ctx.state.getSoundGroup();
+        KekSupport.playSoundAtBlockCenter(ctx.pos, sg.getBreakSound(), SoundCategory.BLOCKS,
+            (sg.getVolume() + 1.0F) / 2.0F, sg.getPitch() * 0.8F);
+        trackMinedStat(ctx.state);
     }
 
     private void sendSlotPacket(int slot) {
         if (mc.getNetworkHandler() == null) return;
         serverSlot = slot;
+        slotPackets.addLast(System.currentTimeMillis());
+        trackServerSlot();
         mc.getNetworkHandler().sendPacket(new UpdateSelectedSlotC2SPacket(slot));
     }
 
@@ -1450,12 +1500,10 @@ public class KekMine extends Module {
     }
 
     public void sendSequencedAction(PlayerActionC2SPacket.Action action, BlockPos pos, Direction dir) {
-        if (mc.getNetworkHandler() == null || mc.world == null) return;
-        int sequence = 0;
-        if (mc.world instanceof ClientWorldAccessor accessor) {
-            sequence = accessor.griefkit$getPendingUpdateManager().incrementSequence().getSequence();
-        }
-        mc.getNetworkHandler().sendPacket(new PlayerActionC2SPacket(action, pos, dir, sequence));
+        if (mc.interactionManager == null || mc.world == null) return;
+        mc.interactionManager.sendSequencedPacket(mc.world, (sequence) ->
+            new PlayerActionC2SPacket(action, pos, dir, sequence)
+        );
     }
 
     public boolean notInRange(BlockPos pos) {
@@ -1472,24 +1520,24 @@ public class KekMine extends Module {
 
         // Render queue blocks
         if (!Modules.get().get(KekNuker.class).isActive()) {
-            if (globalRendering.get()) for (BlockPos qp : queue) event.renderer.box(qp, new SettingColor(renderColor.get().r, renderColor.get().g, renderColor.get().b, 35), renderColor.get(), ShapeMode.Both, 0);
-            else for (BlockPos qp : queue) event.renderer.box(qp, Color.WHITE, Color.WHITE, ShapeMode.Lines, 0);
+            if (globalRendering.get()) renderGroupedPositions(event, queue.stream().toList());
+            else renderGroupedPositions(event, queue.stream().toList(), Color.WHITE, Color.WHITE, ShapeMode.Lines);
         }
 
         // Render last pos and primary / secondary progress
         if (secondary != null) {
-            if (globalRendering.get()) renderProgress(event, secondary, new SettingColor(renderColor.get().r, renderColor.get().g, renderColor.get().b, 40), renderColor.get(), ShapeMode.Both);
+            if (globalRendering.get()) renderProgress(event, secondary, renderSideColor, renderLineColor, renderShape);
             else renderProgress(event, secondary, renderColor.get(), renderColor.get(), ShapeMode.Lines);
         }
         if (primary != null) {
-            if (globalRendering.get()) renderProgress(event, primary, new SettingColor(renderColor.get().r, renderColor.get().g, renderColor.get().b, 40), renderColor.get(), ShapeMode.Both);
+            if (globalRendering.get()) renderProgress(event, primary, renderSideColor, renderLineColor, renderShape);
             else renderProgress(event, primary, renderColor.get(), renderColor.get(), ShapeMode.Lines);
         }
         if (autoRebreak.get()) {
             if (lastBlock != null) {
                 if (globalRendering.get())
-                    event.renderer.box(lastBlock, new SettingColor(renderColor.get().r, renderColor.get().g, renderColor.get().b, 35), renderColor.get(), ShapeMode.Both, 0);
-                else event.renderer.box(lastBlock, renderColor.get(), renderColor.get(), ShapeMode.Lines, 0);
+                    renderSinglePosition(event, lastBlock, mc.world.getBlockState(lastBlock).getBlock());
+                else renderSinglePosition(event, lastBlock, renderColor.get(), renderColor.get(), ShapeMode.Lines);
             }
         }
     }
