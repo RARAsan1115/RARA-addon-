@@ -1,6 +1,6 @@
 package com.griefkit.modules;
 
-import com.griefkit.GriefKit;
+import meteordevelopment.meteorclient.systems.modules.Categories;
 import com.griefkit.mixin.ClientWorldAccessor;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.*;
@@ -60,7 +60,7 @@ public class AntiRegear extends Module {
     private long lastInteractTime = 0;
 
     public AntiRegear() {
-        super(GriefKit.RARASAN1115, "anti-regear", "敵のシュルカーの開く方向をブロックし、自分の設置は除外します。");
+        super(Categories.Combat, "anti-regear", "敵のシュルカーの開く方向をブロックし、自分の設置は除外します。");
     }
 
     @Override

@@ -2,7 +2,7 @@ package com.griefkit.modules;
 
 import com.google.common.reflect.TypeToken;
 import com.google.gson.Gson;
-import com.griefkit.GriefKit;
+import meteordevelopment.meteorclient.systems.modules.Categories;
 import com.griefkit.mixin.ClientWorldAccessor;
 import java.io.File;
 import java.io.FileReader;
@@ -142,7 +142,7 @@ public class ReKit extends Module {
     private final Set<BlockPos> processedShulkers = new HashSet<>();
 
     public ReKit() {
-        super(GriefKit.RARASAN1115, "rekit", "Sorts inventory and supports auto-placing and auto-dumping shulkers.");
+        super(Categories.Combat, "rekit", "Sorts inventory and supports auto-placing and auto-dumping shulkers.");
     }
 
     @Override

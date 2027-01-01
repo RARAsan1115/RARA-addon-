@@ -2,9 +2,13 @@ package com.griefkit.features;
 
 import com.griefkit.GriefKit;
 import com.griefkit.mixin.CategoryAccessor;
+//? if >=1.21.9 {
+import com.hunterbuddy.HunterBuddyAddon;
+//?}
 import meteordevelopment.meteorclient.events.game.OpenScreenEvent;
 import meteordevelopment.meteorclient.gui.screens.ModulesScreen;
 import meteordevelopment.orbit.EventHandler;
+import meteordevelopment.orbit.EventPriority;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 
@@ -13,7 +17,7 @@ import java.util.concurrent.ThreadLocalRandom;
 /**
  * Ported from Stardust's "Themed Category Icons" feature.
  *
- * <p>Gives the GriefKit categories a random themed icon and rerolls it every
+ * <p>Gives the addon's custom category a random themed icon and rerolls it every
  * 30 minutes when the modules screen is opened. Stardust's player-head icons
  * are omitted because their component NBT differs between 1.21.1 and 1.21.11.</p>
  */
@@ -101,7 +105,8 @@ public final class ThemedCategoryIcons {
         return ICONS[ThreadLocalRandom.current().nextInt(ICONS.length)];
     }
 
-    @EventHandler
+    // Run before RaraGuiController cancels the Meteor modules screen event.
+    @EventHandler(priority = EventPriority.HIGHEST)
     private void onOpenScreen(OpenScreenEvent event) {
         if (!(event.screen instanceof ModulesScreen)) return;
 
@@ -113,12 +118,13 @@ public final class ThemedCategoryIcons {
     }
 
     private void rotate() {
+        //? if >=1.21.9 {
         try {
-            ((CategoryAccessor) GriefKit.CATEGORY).griefkit$setIcon(randomIcon());
-            ((CategoryAccessor) GriefKit.RARASAN1115).griefkit$setIcon(randomIcon());
+            ((CategoryAccessor) HunterBuddyAddon.SPAWNER_FARM).griefkit$setIcon(randomIcon());
         } catch (Throwable t) {
             // The accessor mixin should always be present; never break the GUI if it is not.
             GriefKit.LOG.debug("Themed category icon update skipped", t);
         }
+        //?}
     }
 }

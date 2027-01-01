@@ -36,33 +36,9 @@ if (!modernRender) {
     // supporting classes) uses the 1.21.11 Blaze3D API. Keep only the parts that are
     // version-neutral.
     sourceSets["main"].java.apply {
-        exclude("com/hunterbuddy/modules/Shader.java")
-        exclude("com/hunterbuddy/modules/Skybox.java")
-        exclude("com/hunterbuddy/modules/ChunkRadar.java")
-        exclude("com/hunterbuddy/modules/DroneCamera.java")
-        exclude("com/hunterbuddy/modules/DroneStageSource.java")
-        exclude("com/hunterbuddy/modules/mixin/**")
-        exclude("com/hunterbuddy/render/**")
-        exclude("com/hunterbuddy/hud/ChunkRadarHud.java")
-        exclude("com/hunterbuddy/hud/HudEditing.java")
-        exclude("com/hunterbuddy/util/**")
-        // SpawnerDetector / StashFinder ports need Baritone + Xaero/XaeroPlus and
-        // the 1.21.11-only HUD glass renderer, so they are modern-only.
-        exclude("com/hunterbuddy/modules/SpawnerDetector.java")
-        exclude("com/hunterbuddy/modules/StashFinder.java")
-        exclude("com/hunterbuddy/modules/regear/**")
-        exclude("com/hunterbuddy/modules/stash/**")
-        exclude("com/hunterbuddy/pet/**")
-        exclude("com/hunterbuddy/hud/SpawnerFarmHud.java")
-        exclude("com/hunterbuddy/hud/SpawnerRunHud.java")
-        exclude("com/hunterbuddy/hud/SpiralCoverageHud.java")
-        exclude("com/hunterbuddy/hud/glass/**")
-        // Support modules and compat shims that only exist for the SpawnerFarm port.
-        exclude("com/hunterbuddy/hud/toast/**")
-        exclude("com/hunterbuddy/modules/HMine.java")
-        exclude("com/hunterbuddy/modules/AutoEatSync.java")
-        exclude("com/hunterbuddy/modules/ElytraBounce.java")
-        exclude("com/hunterbuddy/modules/mine/**")
+        // Every com.hunterbuddy module is modern-only (1.21.11 render pipeline,
+        // SpawnerFarm autopilot and its Baritone/Xaero/XaeroPlus dependencies).
+        exclude("com/hunterbuddy/**")
         // Reads Xaero/XaeroPlus classes directly; only built for 1.21.11.
         exclude("com/griefkit/modules/PortalSkipFinder.java")
         // Latest Tim ports (Raidar/Builder, Ringmaster, Detonova/Bomber,
@@ -79,7 +55,12 @@ if (!modernRender) {
         exclude("com/griefkit/modules/LootLens.java")
         exclude("com/griefkit/utils/placement/**")
         exclude("com/griefkit/render/**")
-        exclude("com/griefkit/hud/**")
+        // Only the HUD classes ported from 1.21.11 (Loot Lens / Skipper) are
+        // modern-only. BetterTabHud and PotionBarHud are shared by both jars.
+        exclude("com/griefkit/hud/HudAppearance.java")
+        exclude("com/griefkit/hud/HudTracking.java")
+        exclude("com/griefkit/hud/LootLensHud.java")
+        exclude("com/griefkit/hud/SkipperHud.java")
         exclude("com/griefkit/mixin/timport/**")
         exclude("com/griefkit/utils/GlowingRegistry.java")
         exclude("com/griefkit/utils/MinecraftCompat.java")

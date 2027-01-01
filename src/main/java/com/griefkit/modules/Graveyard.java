@@ -23,6 +23,8 @@ import meteordevelopment.meteorclient.utils.render.color.Color;
 import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.ItemEnchantmentsComponent;
+import net.minecraft.enchantment.EnchantmentHelper;
 import net.minecraft.entity.ExperienceOrbEntity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.item.Item;
@@ -177,7 +179,7 @@ public class Graveyard extends Module {
 
     private final Setting<Boolean> enchantedOnly = sgEnchantment.add(new BoolSetting.Builder()
         .name("enchanted-only")
-        .description("Only detect enchanted whitelisted items that can be enchanted.")
+        .description("Only detect enchanted items (even if they are not in the whitelist); plain enchantable gear is skipped, while non-enchantable whitelisted items still show.")
         .defaultValue(false)
         .build()
     );
@@ -281,8 +283,7 @@ public class Graveyard extends Module {
         Box searchArea = new Box(mc.player.getBlockPos()).expand(range.get());
         List<ItemEntity> matching = mc.world.getEntitiesByClass(ItemEntity.class, searchArea, entity -> {
             ItemStack stack = entity.getStack();
-            if (!whitelistedItems.get().contains(stack.getItem())) return false;
-            return !enchantedOnly.get() || !stack.isEnchantable() || isEnchanted(stack);
+            return shouldShow(stack);
         });
 
         if (sortByDistance.get()) {
@@ -451,9 +452,41 @@ public class Graveyard extends Module {
         event.renderer.box(beam, color, color, ShapeMode.Both, 0);
     }
 
+    private boolean shouldShow(ItemStack stack) {
+        if (stack.isEmpty()) return false;
+
+        boolean whitelisted = whitelistedItems.get().contains(stack.getItem());
+        if (!enchantedOnly.get()) return whitelisted;
+
+        // Enchanted items always show, even when the item itself is not whitelisted
+        // (for example an enchanted book or an enchanted item from another plugin).
+        if (isEnchanted(stack)) return true;
+
+        // In enchanted-only mode, plain enchantable gear is skipped, but
+        // non-enchantable whitelisted items (totem, rockets, shulkers, ...) still show.
+        return whitelisted && !isEnchantableEquipment(stack);
+    }
+
+    /**
+     * Items that can carry enchantments on both supported versions. 1.21.11 moved
+     * enchantability to an explicit item component, but ItemStack#isEnchantable()
+     * handles both backends (1.21.1 delegates to Item#isEnchantable).
+     */
+    private static boolean isEnchantableEquipment(ItemStack stack) {
+        return stack.isEnchantable();
+    }
+
     private boolean isEnchanted(ItemStack stack) {
-        return !stack.getOrDefault(DataComponentTypes.ENCHANTMENTS, net.minecraft.component.type.ItemEnchantmentsComponent.DEFAULT).isEmpty()
-            || !stack.getOrDefault(DataComponentTypes.STORED_ENCHANTMENTS, net.minecraft.component.type.ItemEnchantmentsComponent.DEFAULT).isEmpty();
+        // EnchantmentHelper checks both ENCHANTMENTS and STORED_ENCHANTMENTS
+        // (enchanted books, plugin items). Check the components directly as
+        // well, then fall back to the glint override and glint flag so items
+        // that only look enchanted are still detected reliably.
+        if (EnchantmentHelper.hasEnchantments(stack)) return true;
+        if (!stack.getOrDefault(DataComponentTypes.ENCHANTMENTS, ItemEnchantmentsComponent.DEFAULT).isEmpty()) return true;
+        if (!stack.getOrDefault(DataComponentTypes.STORED_ENCHANTMENTS, ItemEnchantmentsComponent.DEFAULT).isEmpty()) return true;
+        Boolean glintOverride = stack.get(DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE);
+        if (glintOverride != null && glintOverride) return true;
+        return stack.hasGlint();
     }
 
     private void notifyIfNew(ItemEntity item) {

@@ -1,6 +1,6 @@
 package com.griefkit.modules;
 
-import com.griefkit.GriefKit;
+import meteordevelopment.meteorclient.systems.modules.Categories;
 import com.griefkit.helpers.gooner.SwapSession;
 import com.griefkit.mixin.ClientWorldAccessor;
 import com.griefkit.utils.CompatUtils;
@@ -241,7 +241,7 @@ public class AntiPiston extends Module {
     private boolean minedThisTick;
 
     public AntiPiston() {
-        super(GriefKit.RARASAN1115, "anti-piston", "PistonCrystalBlocker + Coyduck AntiPiston統合版。自分のピストン/赤石ブロックを除外しつつ高速防御します。");
+        super(Categories.Combat, "anti-piston", "PistonCrystalBlocker + Coyduck AntiPiston統合版。自分のピストン/赤石ブロックを除外しつつ高速防御します。");
     }
 
     @Override

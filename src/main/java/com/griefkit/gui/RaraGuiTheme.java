@@ -1,6 +1,5 @@
 package com.griefkit.gui;
 
-import com.griefkit.modules.ClickGuiPlus;
 import meteordevelopment.meteorclient.gui.GuiTheme;
 import meteordevelopment.meteorclient.gui.themes.meteor.MeteorGuiTheme;
 import meteordevelopment.meteorclient.gui.widgets.WHorizontalSeparator;
@@ -20,6 +19,11 @@ import java.lang.reflect.Field;
 
 public class RaraGuiTheme extends MeteorGuiTheme {
     public static final String NAME = "RARA GUI";
+    private static final int ACCENT = 0xFF7B62AA;
+
+    public static int accentColor() {
+        return ACCENT;
+    }
 
     public RaraGuiTheme() {
         try {
@@ -38,7 +42,7 @@ public class RaraGuiTheme extends MeteorGuiTheme {
     }
 
     public void applyPalette() {
-        int acc = ClickGuiPlus.accentColor();
+        int acc = accentColor();
         int ar = (acc >> 16) & 0xFF;
         int ag = (acc >> 8) & 0xFF;
         int ab = acc & 0xFF;

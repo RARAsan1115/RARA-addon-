@@ -421,7 +421,7 @@ public class HMine extends Module {
     private final Predicate<BlockPos> unavailable = pos -> this.busy(pos) || this.waitingHas(pos);
 
     public HMine() {
-        super(HunterBuddyAddon.SPAWNER_FARM, "spawner-farm-mine", "Breaks blocks with packets, faster and more quietly than holding the button.");
+        super(HunterBuddyAddon.SPAWNER_FARM, "h-mine-RARA", "Breaks blocks with packets, faster and more quietly than holding the button.");
     }
 
     public class MiningData {
@@ -760,12 +760,7 @@ public class HMine extends Module {
         this.resetAutoBlocks();
     }
 
-    @Override
-    public void onDeactivate() {
-        if (this.persistent.get() && this.mc.getNetworkHandler() != null) {
-            return;
-        }
-
+    private void cleanupMiningState() {
         this.releaseSource(this.source);
         this.doubleQueue.stop(true);
         this.active.clear();
@@ -774,6 +769,26 @@ public class HMine extends Module {
         this.renderer.clear();
         this.tool.shutDown();
         this.resetAutoBlocks();
+    }
+
+    /**
+     * Stops the miner and clears all mining state even while Persistent mode would
+     * refuse a normal toggle. Used by automation to recover a stalled miner.
+     */
+    public void forceRestartForAutomation() {
+        if (this.isActive()) {
+            super.toggle();
+            this.cleanupMiningState();
+        }
+    }
+
+    @Override
+    public void onDeactivate() {
+        if (this.persistent.get() && this.mc.getNetworkHandler() != null) {
+            return;
+        }
+
+        this.cleanupMiningState();
     }
 
     @EventHandler

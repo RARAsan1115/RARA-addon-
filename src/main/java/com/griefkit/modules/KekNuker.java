@@ -12,7 +12,7 @@ import meteordevelopment.meteorclient.systems.modules.Modules;
 import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.meteorclient.utils.world.BlockUtils;
 import meteordevelopment.orbit.EventHandler;
-import com.griefkit.GriefKit;
+import meteordevelopment.meteorclient.systems.modules.Categories;
 import com.griefkit.utils.KekLitematicaHelper;
 import com.griefkit.utils.KekPathingHelper;
 import com.griefkit.utils.KekSupport;
@@ -204,7 +204,7 @@ public class KekNuker extends Module {
     private boolean autoEnabledKekMine = false;
 
     public KekNuker() {
-        super(GriefKit.RARASAN1115, "kek-nuker", "Mines blocks in radius of the player");
+        super(Categories.Player, "kek-nuker", "Mines blocks in radius of the player");
         kekNuker = this;
     }
 
@@ -586,7 +586,7 @@ public class KekNuker extends Module {
             int maxY = mc.world.getBottomY() + mc.world.getHeight() - 1;
             List<BlockPos> candidates = KekLitematicaHelper.getWrongBlocksInBox(
                 new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ),
-                !ignoreAir.get(), 64
+                ignoreAir.get(), 64
             );
             for (BlockPos pos : candidates) {
                 BlockState state = mc.world.getBlockState(pos);

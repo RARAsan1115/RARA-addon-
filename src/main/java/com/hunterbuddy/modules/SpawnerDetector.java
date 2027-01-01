@@ -449,7 +449,7 @@ public class SpawnerDetector extends Module {
         .description("Exit through the dig shaft on rockets instead of walking back to the surface, when the shaft has no water and is not sky-blocked.")
         .defaultValue(true).build());
 
-    public enum FlightModule { AreaLoader, None }
+    public enum FlightModule { AreaLoader, RocketFly, WaypointFollower, None }
 
     private final Setting<FlightModule> flightModule = sgAuto.add(new EnumSetting.Builder<FlightModule>()
         .name("flight-module")
@@ -654,8 +654,6 @@ public class SpawnerDetector extends Module {
     private int statShulkersFound;
 
     private boolean autoAreaLoaderWasOn, autoPitch40WasOn, autoElytraRecastWasOn;
-    private float autoTrailYaw;
-    private boolean autoTrailYawSaved;
     private float autoWaypointYaw;
     private boolean autoWaypointYawSaved;
     private boolean autoMemoryChaseFromFlightModule;
@@ -835,6 +833,12 @@ public class SpawnerDetector extends Module {
     private int autoShaftReturnStartTick;
     private int autoShaftReturnRelaunches;
 
+    private BlockPos autoMineWatchPos;
+    private long autoMineWatchStartMs;
+    private BlockPos autoMineRestartedForPos;
+    private long autoMineLastRestartMs;
+    private static final long AUTO_MINE_RESTART_COOLDOWN_MS = 3000L;
+
     private BlockPos autoDigQueuedPos;
     private final Map<BlockPos, Integer> autoDigBlockRetries = new HashMap<>();
     private String autoDigQueuedBlockLabel;
@@ -1009,7 +1013,7 @@ public class SpawnerDetector extends Module {
     private long autoRoomClimbSwimStartMs;
 
     public SpawnerDetector() {
-        super(HunterBuddyAddon.SPAWNER_FARM, "spawner-farm",
+        super(HunterBuddyAddon.SPAWNER_FARM, "SpawnerDetector-RARA",
             "Finds classic monster room dungeons and scores the human traces around them.");
     }
 
@@ -1137,7 +1141,9 @@ public class SpawnerDetector extends Module {
         autoSoloLastRocketTick = -100;
         autoSoloCruiseAltitude = 0.0;
         autoMemoryChaseFromFlightModule = false;
-        autoTrailYawSaved = false;
+        autoMineWatchPos = null;
+        autoMineWatchStartMs = 0L;
+        autoMineRestartedForPos = null;
         autoWaypointYawSaved = false;
         autoFailRecoveries = 0;
         autoResumeClimbTries = 0;
@@ -3302,11 +3308,10 @@ public class SpawnerDetector extends Module {
     private Module selectedFlightModule() {
         return switch (flightModule.get()) {
             case AreaLoader -> Modules.get().get(AreaLoader.class);
+            case RocketFly -> Modules.get().get(RocketFly.class);
+            case WaypointFollower -> Modules.get().get(WaypointFollower.class);
             case None -> null;
         };
-    }
-    private boolean fly300kmActiveButNotSelected() {
-        return false;
     }
     private Pitch40 pitch40Module() { return Modules.get().get(Pitch40.class); }
     private ElytraRecast elytraRecastModule() { return Modules.get().get(ElytraRecast.class); }
@@ -4582,7 +4587,8 @@ public class SpawnerDetector extends Module {
         AutoFlyingRegear regear = autoFlyingRegearModule();
         if (regear != null && regear.isRunning()) return QualResult.reject("AutoFlyingRegear running");
         if (regear != null && regear.wantsRegear()) return QualResult.reject("AutoFlyingRegear pending");
-        if (fly300kmActiveButNotSelected()) return QualResult.reject("300kmfly active");
+        WaypointFollower wf = waypointFollowerModule();
+        if (wf != null && wf.isActive() && flightModule.get() != FlightModule.WaypointFollower) return QualResult.reject("WaypointFollower active");
         HMine mine = hMineModule();
         if (mine == null || !mine.isActive()) return QualResult.reject("HMine inactive");
         if (!BaritoneHelper.isAvailable()) return QualResult.reject("Baritone unavailable");
@@ -5518,8 +5524,9 @@ public class SpawnerDetector extends Module {
         AutoFlyingRegear regear = autoFlyingRegearModule();
         if (regear != null && regear.isRunning()) return QualResult.reject("AutoFlyingRegear running");
         if (regear != null && regear.wantsRegear()) return QualResult.reject("AutoFlyingRegear pending");
-        if (fly300kmActiveButNotSelected()) {
-            return QualResult.reject("300kmfly active");
+        WaypointFollower wf = waypointFollowerModule();
+        if (wf != null && wf.isActive() && flightModule.get() != FlightModule.WaypointFollower) {
+            return QualResult.reject("WaypointFollower active");
         }
 
         HMine mine = hMineModule();
@@ -5561,7 +5568,6 @@ public class SpawnerDetector extends Module {
         if (autoWatchdogRetryBlocked(site)) return false;
         AutoFlyingRegear regear = autoFlyingRegearModule();
         if (regear != null && regear.wantsRegear()) return false;
-        if (fly300kmActiveButNotSelected()) return false;
         if (!qualifiesForAuto(site)) return false;
         if (isVisited(site.center)) return false;
         if (autoSoloRejectedThisSession.contains(site.center)) return false;
@@ -5732,10 +5738,7 @@ public class SpawnerDetector extends Module {
                 Module fm = selectedFlightModule();
                 Site target = findSoloMemoryTarget();
                 if (fm != null && fm.isActive() && target != null) {
-                    if (fm instanceof TrailFollower tf && fm.isActive()) {
-                        autoTrailYaw = tf.headingYaw();
-                        autoTrailYawSaved = true;
-                    } else if (fm instanceof WaypointFollower) {
+                    if (fm instanceof WaypointFollower) {
                         autoWaypointYaw = mc.player.getYaw();
                         autoWaypointYawSaved = true;
                     }
@@ -6121,13 +6124,10 @@ public class SpawnerDetector extends Module {
             ElytraRecast er = elytraRecastModule();
             boolean fmOn = fm != null && fm.isActive();
             autoAreaLoaderWasOn = fmOn || autoMemoryChaseFromFlightModule;
-            autoPitch40WasOn = p40 != null && p40.isActive() && !(fmOn && fm instanceof TrailFollower);
+            autoPitch40WasOn = p40 != null && p40.isActive();
             autoElytraRecastWasOn = er != null && er.isActive();
             if (fmOn) {
-                if (fm instanceof TrailFollower tf && fm.isActive()) {
-                    autoTrailYaw = tf.headingYaw();
-                    autoTrailYawSaved = true;
-                } else if (fm instanceof WaypointFollower) {
+                if (fm instanceof WaypointFollower) {
                     autoWaypointYaw = mc.player.getYaw();
                     autoWaypointYawSaved = true;
                 }
@@ -7579,6 +7579,38 @@ public class SpawnerDetector extends Module {
 
         if (!holdMiningTool(stateLabel, state)) {
             return false;
+        }
+
+        long now = System.currentTimeMillis();
+        if (autoMineWatchPos == null || !autoMineWatchPos.equals(pos)) {
+            autoMineWatchPos = pos.toImmutable();
+            autoMineWatchStartMs = now;
+            if (autoMineRestartedForPos != null && !autoMineRestartedForPos.equals(pos)) {
+                autoMineRestartedForPos = null;
+            }
+        }
+
+        // HMine can occasionally go quiet while still active (stale queue or tool state).
+        // If the same block has resisted mining well past its expected break time, stop
+        // HMine once and start it again cleanly; Persistent mode no longer blocks this.
+        HMine mine = hMineModule();
+        if (mine != null && mine.isActive() && mine.packetMode()
+            && !pos.equals(autoMineRestartedForPos)
+            && now - autoMineLastRestartMs >= AUTO_MINE_RESTART_COOLDOWN_MS) {
+            float delta = mine.breakDelta(state, pos);
+            long expectedMs = delta > 0.0f ? (long) Math.ceil(50.0 / delta) : 0L;
+            long stallLimitMs = Math.max(2500L, (long) (expectedMs * 2.5) + 1200L);
+            if (now - autoMineWatchStartMs >= stallLimitMs) {
+                long stalledForMs = now - autoMineWatchStartMs;
+                autoMineRestartedForPos = pos.toImmutable();
+                autoMineLastRestartMs = now;
+                autoMineWatchStartMs = now;
+                autoLog(stateLabel, autoSite != null ? autoSite.center : pos,
+                    "h-mine stalled on " + pos.toShortString() + " for " + stalledForMs + "ms, restarting");
+                mine.forceRestartForAutomation();
+                ModuleToggles.enableLater(this, mine, () -> { });
+                return false;
+            }
         }
 
         if (feetBelow) {
@@ -13950,11 +13982,7 @@ public class SpawnerDetector extends Module {
             if (autoAreaLoaderWasOn) {
                 Module fm = selectedFlightModule();
                 if (fm != null && !fm.isActive()) {
-                    if (autoTrailYawSaved && fm instanceof TrailFollower) {
-                        mc.player.setYaw(autoTrailYaw);
-                        mc.player.setPitch(0.0f);
-                        autoLog("RESUME", autoSite.center, "yaw restored for TrailFollower");
-                    } else if (autoWaypointYawSaved && fm instanceof WaypointFollower) {
+                    if (autoWaypointYawSaved && fm instanceof WaypointFollower) {
                         mc.player.setYaw(autoWaypointYaw);
                         autoLog("RESUME", autoSite.center, "yaw restored for WaypointFollower=" + autoWaypointYaw);
                     }
@@ -13980,11 +14008,6 @@ public class SpawnerDetector extends Module {
                     er.toggle();
                     autoLog("RESUME", autoSite.center, "re-enabled ElytraRecast");
                 }
-            }
-            Module fm = selectedFlightModule();
-            if (autoTrailYawSaved && fm instanceof TrailFollower && fm.isActive()) {
-                mc.player.setYaw(autoTrailYaw);
-                mc.player.setPitch(0.0f);
             }
         }
 

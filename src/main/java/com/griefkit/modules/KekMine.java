@@ -21,7 +21,7 @@ import meteordevelopment.meteorclient.utils.render.color.Color;
 import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.meteorclient.utils.world.BlockUtils;
 import meteordevelopment.orbit.EventHandler;
-import com.griefkit.GriefKit;
+import meteordevelopment.meteorclient.systems.modules.Categories;
 import com.griefkit.utils.CompatUtils;
 import com.griefkit.utils.KekSupport;
 import com.griefkit.utils.ViaHelper;
@@ -203,7 +203,7 @@ public class KekMine extends Module {
     public static KekMine kekStance;
 
     public KekMine() {
-        super(GriefKit.RARASAN1115, "KekMine", "Grim-safe packet miner with an early finish and double break.");
+        super(Categories.Player, "KekMine", "Grim-safe packet miner with an early finish and double break.");
         kekStance = this;
     }
 

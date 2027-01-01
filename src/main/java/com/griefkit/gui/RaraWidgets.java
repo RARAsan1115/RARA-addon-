@@ -1,6 +1,5 @@
 package com.griefkit.gui;
 
-import com.griefkit.modules.ClickGuiPlus;
 import meteordevelopment.meteorclient.gui.renderer.GuiRenderer;
 import meteordevelopment.meteorclient.gui.renderer.packer.GuiTexture;
 import meteordevelopment.meteorclient.gui.tabs.Tab;
@@ -41,7 +40,7 @@ public final class RaraWidgets {
     }
 
     static int accent() {
-        return ClickGuiPlus.accentColor();
+        return RaraGuiTheme.accentColor();
     }
 
     static int enabled() {

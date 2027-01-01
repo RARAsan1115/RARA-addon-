@@ -1,7 +1,11 @@
 package com.griefkit;
 
+import com.griefkit.features.RaraGuiController;
 import com.griefkit.features.ThemedCategoryIcons;
 import com.griefkit.gifhud.GifHud;
+import com.griefkit.hud.BetterTabHud;
+import com.griefkit.hud.PotionBarHud;
+import com.griefkit.hud.SpeedBpsHud;
 import com.griefkit.gui.RaraGuiTheme;
 import com.griefkit.gui.themes.*;
 import com.griefkit.managers.InventoryManager;
@@ -18,14 +22,23 @@ import com.hunterbuddy.hud.ChunkRadarHud;
 import com.hunterbuddy.hud.SpawnerFarmHud;
 import com.hunterbuddy.hud.SpawnerRunHud;
 import com.hunterbuddy.hud.SpiralCoverageHud;
-import com.hunterbuddy.modules.ChunkRadar;
 import com.hunterbuddy.modules.AutoEatSync;
+import com.hunterbuddy.modules.AutoFlyingRegear;
+import com.hunterbuddy.modules.ChunkRadar;
 import com.hunterbuddy.modules.DroneCamera;
+import com.hunterbuddy.modules.ElytraRecast;
+import com.hunterbuddy.modules.ElytraSwap;
+import com.hunterbuddy.modules.GrimScaffold;
 import com.hunterbuddy.modules.HMine;
+import com.hunterbuddy.modules.HotbarRefill;
+import com.hunterbuddy.modules.KillAuraPlus;
+import com.hunterbuddy.modules.Pitch40;
+import com.hunterbuddy.modules.Pitch40Classic;
+import com.hunterbuddy.modules.RocketFly;
 import com.hunterbuddy.modules.Shader;
 import com.hunterbuddy.modules.Skybox;
 import com.hunterbuddy.modules.SpawnerDetector;
-import com.hunterbuddy.modules.StashFinder;
+import com.hunterbuddy.modules.WaypointFollower;
 import com.hunterbuddy.modules.regear.arealoader.AreaLoader;
 import com.hunterbuddy.render.HbGlowShader;
 import net.fabricmc.loader.api.FabricLoader;
@@ -35,18 +48,12 @@ import meteordevelopment.meteorclient.addons.GithubRepo;
 import meteordevelopment.meteorclient.addons.MeteorAddon;
 import meteordevelopment.meteorclient.gui.GuiThemes;
 import meteordevelopment.meteorclient.systems.hud.Hud;
-import meteordevelopment.meteorclient.systems.modules.Category;
 import meteordevelopment.meteorclient.systems.modules.Modules;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class GriefKit extends MeteorAddon {
     public static final Logger LOG = LoggerFactory.getLogger("GriefKit");
-
-    public static final Category CATEGORY = new Category("GriefKit", ThemedCategoryIcons.randomIcon());
-    public static final Category PVP_UTILITY = new Category("PvP Utility");
-    public static final Category HELPERS = new Category("Helpers");
-    public static final Category RARASAN1115 = new Category("RARASan1115", ThemedCategoryIcons.randomIcon());
 
     // Managers
     public static final PlacementManager PLACEMENT = new PlacementManager();
@@ -64,11 +71,7 @@ public class GriefKit extends MeteorAddon {
 
         // Modules
         Modules.get().add(new AntiRegear());
-        Modules.get().add(new Cross());
-        Modules.get().add(new eBounceClogger());
-        Modules.get().add(new GoonerWither());
-        Modules.get().add(new HighwayClogger());
-        Modules.get().add(new LazyClogger());
+        Modules.get().add(new HighwayGrief());
         Modules.get().add(new ShulkerDumper());
         Modules.get().add(new Wither());
         Modules.get().add(new AntiPiston());
@@ -81,6 +84,7 @@ public class GriefKit extends MeteorAddon {
         Modules.get().add(new Graveyard());
         Modules.get().add(new ArtWebhook());
         Modules.get().add(new FlightTrail());
+        Modules.get().add(new JumpRipple());
         Modules.get().add(new PortalTracker());
         Modules.get().add(new PortalSpawnESP());
         Modules.get().add(new MobGearESP());
@@ -99,9 +103,16 @@ public class GriefKit extends MeteorAddon {
         Modules.get().add(new ZenithPearl());
 
         GuiThemes.add(new RaraGuiTheme());
+        // Use Meteor's normal modules screen; only open RARA's custom screen
+        // when the RARA GUI theme is explicitly selected.
+        MeteorClient.EVENT_BUS.subscribe(new RaraGuiController());
 
         // kawaii-addon GIF HUDs (+ the two attached videos converted to GIF).
         Hud.get().register(GifHud.INFO);
+        // Always-visible BetterTab-style player list, potion duration bars and speed readout.
+        Hud.get().register(BetterTabHud.INFO);
+        Hud.get().register(PotionBarHud.INFO);
+        Hud.get().register(SpeedBpsHud.INFO);
 
         // Custom GUI themes ported from Stardust.
         GuiThemes.add(DarkTheme.INSTANCE);
@@ -120,15 +131,15 @@ public class GriefKit extends MeteorAddon {
 
         Modules.get().add(new KekMine());
         Modules.get().add(new KekNuker());
+        Modules.get().add(new MendingElytra());
         KekSupport.init();
-        Modules.get().add(new ClickGuiPlus());
 
         //? if >=1.21.9 {
         Modules.get().add(new Shader());
         Modules.get().add(new Skybox());
         Modules.get().add(new DroneCamera());
         // Tim ports (modern-only APIs): Raidar in Render, Ringmaster as Builder
-        // in World, Detonova as Bomber in GriefKit, Manuscript as SignBook in Misc,
+        // in World, Detonova as Bomber in World, Manuscript as SignBook in Misc,
         // Loot Lens and Dungeon Assistant in Render, Groundwork replacing Meteor's Scaffold.
         Modules.get().add(new Raidar());
         Modules.get().add(new Ringmaster());
@@ -178,8 +189,8 @@ public class GriefKit extends MeteorAddon {
     }
 
     /**
-     - SpawnerFarm / StashFinder port. Needs Baritone for the area loader and both
-     - Xaero mods plus XaeroPlus for {@code MapUtil} waypoints.
+     - SpawnerFarm port. Needs Baritone for the area loader and both
+     - Xaero mods plus XaeroPlus for chunk-age checks and waypoints.
      */
     private static void registerSpawnerFarm() {
         FabricLoader loader = FabricLoader.getInstance();
@@ -190,13 +201,22 @@ public class GriefKit extends MeteorAddon {
             return;
         }
 
+        // Full HunterBuddy SpawnerFarm dependency set (renamed with the -RARA suffix
+        // and grouped under the single SpawnerFarm category).
         Modules.get().add(new SpawnerDetector());
         Modules.get().add(new AreaLoader());
-        Modules.get().add(new StashFinder());
-        // SpawnerDetector's auto-farm drives HMine for breaking and AutoEatSync for
-        // gap-apple recovery, so both ship with it in this category.
         Modules.get().add(new HMine());
         Modules.get().add(new AutoEatSync());
+        Modules.get().add(new KillAuraPlus());
+        Modules.get().add(new AutoFlyingRegear());
+        Modules.get().add(new ElytraRecast());
+        Modules.get().add(new ElytraSwap());
+        Modules.get().add(new GrimScaffold());
+        Modules.get().add(new HotbarRefill());
+        Modules.get().add(new Pitch40());
+        Modules.get().add(new Pitch40Classic());
+        Modules.get().add(new RocketFly());
+        Modules.get().add(new WaypointFollower());
 
         Hud.get().register(SpawnerFarmHud.INFO);
         Hud.get().register(SpawnerRunHud.INFO);
@@ -213,8 +233,6 @@ public class GriefKit extends MeteorAddon {
 
     @Override
     public void onRegisterCategories() {
-        Modules.registerCategory(CATEGORY);
-        Modules.registerCategory(RARASAN1115);
         //? if >=1.21.9 {
         // Meteor only allows category registration from this callback. The
         // SpawnerFarm modules themselves are added later, once the optional

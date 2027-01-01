@@ -23,6 +23,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Animated GIF HUD element ported from kawaii-addon.
@@ -39,6 +40,9 @@ public class GifHud extends HudElement {
     );
 
     private static final String ASSET_ROOT = "/assets/hunterbuddy/gif/";
+    /** Each HUD element registers its own texture id so two GIF elements never close each other's texture. */
+    private static final AtomicInteger NEXT_INSTANCE_ID = new AtomicInteger();
+    private final int instanceId = NEXT_INSTANCE_ID.incrementAndGet();
 
     public enum GifChoice {
         AMERICA("america.gif", "America"),
@@ -160,7 +164,7 @@ public class GifHud extends HudElement {
         setSize(64.0 * n * width.get(), 64.0 * n * height.get());
 
         if (!loaded && !loadFailed) load(file);
-        if (loadFailed || textureId == null) return;
+        if (loadFailed || textureId == null || texture == null) return;
 
         tick();
         renderer.texture(textureId, x, y, getWidth(), getHeight(), Color.WHITE);
@@ -192,7 +196,7 @@ public class GifHud extends HudElement {
 
     private void load(String file) {
         String gifPath = ASSET_ROOT + file;
-        Identifier id = Identifier.of("hunterbuddy", "gif/" + file);
+        Identifier id = Identifier.of("hunterbuddy", "gif/" + instanceId + "/" + file);
         try (InputStream in = GifHud.class.getResourceAsStream(gifPath)) {
             if (in == null) throw new IOException("Couldn't find " + gifPath + " on the classpath");
 
@@ -262,6 +266,15 @@ public class GifHud extends HudElement {
     private void tick() {
         if (frames.size() <= 1 || texture == null) return;
 
+        NativeImage image = texture.getImage();
+        if (image == null) {
+            // The texture was closed outside this element (resource reload, or an old duplicate id).
+            // Drop the stale state so the next frame reloads cleanly instead of crashing in writeFrame.
+            reset();
+            currentFile = null;
+            return;
+        }
+
         long now = System.currentTimeMillis();
         if (now < frameDeadline) return;
 
@@ -275,7 +288,7 @@ public class GifHud extends HudElement {
                 return;
             }
         }
-        writeFrame(texture.getImage(), frameIndex);
+        writeFrame(image, frameIndex);
         texture.upload();
         double sp = Math.max(0.05, speed.get());
         frameDeadline = now + Math.max(16L, (long) (frameDelaysMs.get(frameIndex) / sp));
@@ -297,7 +310,9 @@ public class GifHud extends HudElement {
     }
 
     private void writeFrame(NativeImage image, int index) {
+        if (image == null || index < 0 || index >= frames.size()) return;
         int[] data = frames.get(index);
+        if (data == null || data.length < gifWidth * gifHeight) return;
         for (int py = 0; py < gifHeight; py++) {
             for (int px = 0; px < gifWidth; px++) {
                 image.setColor(px, py, toAbgr(data[py * gifWidth + px]));

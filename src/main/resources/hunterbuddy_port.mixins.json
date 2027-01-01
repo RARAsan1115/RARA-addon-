@@ -20,7 +20,18 @@
     "render.WorldRendererOutlineMixin",
     "render.GameRendererHandGlowMixin",
     "render.OrderedRenderCommandQueueHandGlowMixin",
-    "render.ElytraWingTipCaptureMixin"
+    "render.ElytraWingTipCaptureMixin",
+    "AuraMoveFixMixin",
+    "CatchUpPacingMixin",
+    "LivingEntityMixin",
+    "MixinGuiMapWaypointFollower",
+    "PlayerLookInputMixin",
+    "InputMixin",
+    "QuietClicksMixin",
+    "accessors.InputMovementAccessor",
+    "accessors.LivingEntityAttackAccessor",
+    "accessors.EntityVelocityUpdateS2CPacketAccessor",
+    "accessors.UpdateSelectedSlotS2CPacketAccessor"
   ],
   "injectors": {
     "defaultRequire": 0

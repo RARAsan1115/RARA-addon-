@@ -2,7 +2,7 @@ package com.griefkit.modules;
 
 
 
-import com.griefkit.GriefKit;
+import meteordevelopment.meteorclient.systems.modules.Categories;
 
 import com.griefkit.mixin.ClientWorldAccessor;
 
@@ -108,7 +108,7 @@ public class AntiMace extends Module {
 
     public AntiMace() {
 
-        super(GriefKit.RARASAN1115, "anti-mace", "Instantly places a cluster of obsidian blocks at max range to prevent ghost blocks.");
+        super(Categories.Combat, "anti-mace", "Instantly places a cluster of obsidian blocks at max range to prevent ghost blocks.");
 
     }
 

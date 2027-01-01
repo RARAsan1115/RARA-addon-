@@ -28,7 +28,7 @@
  */
 package com.griefkit.modules;
 
-import com.griefkit.GriefKit;
+import meteordevelopment.meteorclient.systems.modules.Categories;
 import com.griefkit.utils.DetonovaInventorySlots;
 import com.griefkit.utils.DetonovaSupplyAlerts;
 import com.griefkit.utils.Hotbar;
@@ -83,7 +83,7 @@ extends Module {
     private ClientWorld alertWorld;
 
     public Detonova() {
-        super(GriefKit.CATEGORY, "bomber", "Automatically air-places and lights TNT beneath you.");
+        super(Categories.World, "bomber", "Automatically air-places and lights TNT beneath you.");
         this.sgAlerts = this.settings.createGroup("Supply Alerts");
         this.flightOnly = this.settings.getDefaultGroup().add((Setting)((BoolSetting.Builder)((BoolSetting.Builder)((BoolSetting.Builder)new BoolSetting.Builder().name("flight-only")).description("Only place new TNT while gliding with an elytra.")).defaultValue(false)).build());
         this.mode = this.settings.getDefaultGroup().add((Setting)((EnumSetting.Builder)((EnumSetting.Builder)((EnumSetting.Builder)((EnumSetting.Builder)new EnumSetting.Builder().name("placement-mode")).description("Place every tick or use a custom interval.")).defaultValue(PlacementMode.OneTick)).onChanged(value -> {

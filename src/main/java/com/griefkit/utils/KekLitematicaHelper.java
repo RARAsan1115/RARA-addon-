@@ -9,8 +9,10 @@ import net.minecraft.util.math.Vec3d;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Reflective Litematica integration for the KekNuker port (Musheor's
@@ -51,15 +53,22 @@ public final class KekLitematicaHelper {
             getPlacementManagerMethod = dataManagerClass.getMethod("getSchematicPlacementManager");
 
             Class<?> placementClass = Class.forName("fi.dy.masa.litematica.schematic.placement.SchematicPlacement");
-            Class<?> requiredEnabledClass = Class.forName("fi.dy.masa.litematica.selection.SubRegionPlacement$RequiredEnabled");
-            for (Object constant : requiredEnabledClass.getEnumConstants()) {
-                if (constant != null && ((Enum<?>) constant).name().equals("ANY")) {
-                    requiredEnabledAny = constant;
-                    break;
+            // getSubRegionBoxes(RequiredEnabled) - the RequiredEnabled enum moved between packages
+            // across Litematica versions (selection -> schematic.placement), so resolve it from the signature.
+            for (Method candidate : placementClass.getMethods()) {
+                if (!candidate.getName().equals("getSubRegionBoxes") || candidate.getParameterCount() != 1) continue;
+                Class<?> paramType = candidate.getParameterTypes()[0];
+                if (!paramType.isEnum()) continue;
+                for (Object constant : paramType.getEnumConstants()) {
+                    if (constant instanceof Enum<?> e && e.name().equals("ANY")) {
+                        requiredEnabledAny = constant;
+                        getSubRegionBoxesMethod = candidate;
+                        break;
+                    }
                 }
+                if (getSubRegionBoxesMethod != null) break;
             }
-            if (requiredEnabledAny == null) return;
-            getSubRegionBoxesMethod = placementClass.getMethod("getSubRegionBoxes", requiredEnabledClass);
+            if (requiredEnabledAny == null || getSubRegionBoxesMethod == null) return;
 
             Class<?> boxClass = Class.forName("fi.dy.masa.litematica.selection.Box");
             boxGetPos1Method = boxClass.getMethod("getPos1");
@@ -71,10 +80,12 @@ public final class KekLitematicaHelper {
         }
 
         // Optional render-layer range; absence only disables that one filter.
+        // Derive the LayerRange type from DataManager's return type because malilib moved it
+        // between fi.dy.masa.malilib.util and fi.dy.masa.malilib.util.position.
         try {
             Class<?> dataManagerClass = Class.forName("fi.dy.masa.litematica.data.DataManager");
             getRenderLayerRangeMethod = dataManagerClass.getMethod("getRenderLayerRange");
-            Class<?> layerRangeClass = Class.forName("fi.dy.masa.litematica.selection.LayerRange");
+            Class<?> layerRangeClass = getRenderLayerRangeMethod.getReturnType();
             isPositionWithinRangeMethod = layerRangeClass.getMethod("isPositionWithinRange", BlockPos.class);
         } catch (Throwable ignored) {
             getRenderLayerRangeMethod = null;
@@ -101,6 +112,7 @@ public final class KekLitematicaHelper {
     public static List<BlockPos> getWrongSchematicBlocks(double range, boolean ignoreAir) {
         List<BlockPos> wrongBlocks = new ArrayList<>();
         if (!isLoaded() || mc.player == null || mc.world == null) return wrongBlocks;
+        Set<BlockPos> seen = new HashSet<>();
 
         try {
             Object schematicWorld = getSchematicWorldMethod.invoke(null);
@@ -137,12 +149,13 @@ public final class KekLitematicaHelper {
                                 BlockPos worldPos = new BlockPos(x, y, z);
                                 BlockState currentState = mc.world.getBlockState(worldPos);
                                 if (currentState.isAir()) continue;
+                                if (!inRangeOf(worldPos, range)) continue;
 
                                 Object schematicObj = getBlockStateMethod.invoke(schematicWorld, worldPos);
                                 if (!(schematicObj instanceof BlockState schematicState)) continue;
                                 if (ignoreAir && schematicState.isAir()) continue;
 
-                                if (schematicState != currentState && inRangeOf(worldPos, range)) {
+                                if (schematicState != currentState && seen.add(worldPos)) {
                                     wrongBlocks.add(worldPos);
                                 }
                             }
@@ -158,6 +171,7 @@ public final class KekLitematicaHelper {
     public static List<BlockPos> getWrongBlocksInBox(BlockPos min, BlockPos max, boolean ignoreAir, int maxResults) {
         List<BlockPos> result = new ArrayList<>();
         if (!isLoaded() || mc.world == null) return result;
+        Set<BlockPos> seen = new HashSet<>();
 
         try {
             Object schematicWorld = getSchematicWorldMethod.invoke(null);
@@ -198,7 +212,7 @@ public final class KekLitematicaHelper {
                                 Object schematicObj = getBlockStateMethod.invoke(schematicWorld, worldPos);
                                 if (!(schematicObj instanceof BlockState schematicState)) continue;
                                 if (ignoreAir && schematicState.isAir()) continue;
-                                if (schematicState != currentState) result.add(worldPos);
+                                if (schematicState != currentState && seen.add(worldPos)) result.add(worldPos);
                             }
                         }
                     }

@@ -2,6 +2,7 @@ package com.griefkit.modules;
 
 import com.griefkit.mixin.SignEditScreenAccessor;
 import meteordevelopment.meteorclient.events.game.OpenScreenEvent;
+import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.IntSetting;
 import meteordevelopment.meteorclient.settings.ProvidedStringSetting;
@@ -12,6 +13,7 @@ import meteordevelopment.meteorclient.systems.modules.Categories;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.orbit.EventHandler;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.ingame.HangingSignEditScreen;
 import net.minecraft.client.gui.screen.ingame.SignEditScreen;
 
@@ -22,6 +24,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -61,6 +64,7 @@ public class Washere extends Module {
     private static final DateTimeFormatter YYYYMMDD = DateTimeFormatter.ofPattern("yyyy/MM/dd");
     private static final DateTimeFormatter YYYYDDMM = DateTimeFormatter.ofPattern("yyyy/dd/MM");
     private static final int MAX_LINE_CODEPOINTS = 384;
+    private static final int AUTO_DONE_MIN_TICKS = 3;
 
     private final SettingGroup sgLine1 = settings.createGroup("Line 1");
     private final SettingGroup sgLine2 = settings.createGroup("Line 2");
@@ -89,6 +93,17 @@ public class Washere extends Module {
         .visible(() -> !secretSigns.get())
         .build()
     );
+
+    private final Setting<Boolean> autoDone = sgOptions.add(new BoolSetting.Builder()
+        .name("auto-done")
+        .description("Automatically press Done once the generated sign text has been written and confirmed on the sign editor.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private Screen pendingAutoDone;
+    private String[] pendingAutoDoneLines;
+    private int pendingAutoDoneTicks;
 
     private final LineSettings line1 = createLine(sgLine1, 1);
     private final LineSettings line2 = createLine(sgLine2, 2);
@@ -163,10 +178,75 @@ public class Washere extends Module {
 
         String username = mc.player != null ? mc.player.getName().getString() : mc.getSession().getUsername();
 
+        String[] expected = new String[4];
         for (int i = 0; i < lines.length; i++) {
             String value = buildLine(lines[i], i, username);
             if (value != null) messages[i] = limit(secretSigns.get() ? hide(value) : value);
+            expected[i] = messages[i];
         }
+
+        if (autoDone.get()) {
+            pendingAutoDone = event.screen;
+            pendingAutoDoneLines = expected;
+            pendingAutoDoneTicks = 0;
+        }
+    }
+
+    @EventHandler
+    private void onTick(TickEvent.Pre event) {
+        if (pendingAutoDone == null || pendingAutoDoneLines == null) return;
+        if (!autoDone.get()) {
+            clearPendingAutoDone();
+            return;
+        }
+        if (mc.currentScreen != pendingAutoDone) {
+            // The sign screen was closed/replaced before we could finish it.
+            clearPendingAutoDone();
+            return;
+        }
+        if (!(mc.currentScreen instanceof SignEditScreen) && !(mc.currentScreen instanceof HangingSignEditScreen)) {
+            clearPendingAutoDone();
+            return;
+        }
+
+        String[] messages = ((SignEditScreenAccessor) mc.currentScreen).griefkit$getMessages();
+        if (messages == null || messages.length < 4) return;
+
+        // Give the screen a few ticks to finish opening, and make sure our lines
+        // survive initialization before pressing Done.
+        if (pendingAutoDoneTicks < AUTO_DONE_MIN_TICKS) {
+            pendingAutoDoneTicks++;
+            if (!Arrays.equals(messages, pendingAutoDoneLines)) {
+                System.arraycopy(pendingAutoDoneLines, 0, messages, 0, 4);
+            }
+            return;
+        }
+
+        if (!Arrays.equals(messages, pendingAutoDoneLines)) {
+            // The editor did not keep what we wrote (or it was reset). Write it
+            // again and wait another tick instead of submitting a blank sign.
+            System.arraycopy(pendingAutoDoneLines, 0, messages, 0, 4);
+            return;
+        }
+
+        if (pendingAutoDone.width <= 0 || pendingAutoDone.height <= 0) return;
+
+        // Close only after the text is confirmed present. Closing runs
+        // finishEditing/removed and sends the sign content to the server.
+        Screen screen = pendingAutoDone;
+        clearPendingAutoDone();
+        screen.close();
+    }
+
+    private void clearPendingAutoDone() {
+        pendingAutoDone = null;
+        pendingAutoDoneLines = null;
+        pendingAutoDoneTicks = 0;
+    }
+
+    @Override
+    public void onDeactivate() {
+        clearPendingAutoDone();
     }
 
     private String buildLine(LineSettings line, int index, String username) {

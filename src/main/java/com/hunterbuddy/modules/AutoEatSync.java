@@ -148,7 +148,7 @@ public class AutoEatSync extends Module {
     private boolean holdUnavailable;
 
     public AutoEatSync() {
-        super(HunterBuddyAddon.SPAWNER_FARM, "spawner-farm-eat", "Eats gap apples without pausing Baritone or the fly, dodging AutoFlyingRegear, rocket windows and KillAuraPlus swings, except at emergency health, where it eats first and Baritone waits.");
+        super(HunterBuddyAddon.SPAWNER_FARM, "auto-eat-sync-RARA", "Eats gap apples without pausing Baritone or the fly, dodging AutoFlyingRegear, rocket windows and KillAuraPlus swings, except at emergency health, where it eats first and Baritone waits.");
     }
 
     @Override
@@ -306,16 +306,9 @@ public class AutoEatSync extends Module {
         return elytraMustStop() || combatMustStop();
     }
 
-    private boolean bouncing() {
-        ElytraBounce bounce = Modules.get().get(ElytraBounce.class);
-        return bounce != null && bounce.isBouncing();
-    }
-
     private boolean elytraMustStop() {
-        boolean bouncing = bouncing();
-        if (!mc.player.isGliding() && !bouncing) return false;
+        if (!mc.player.isGliding()) return false;
         if (!eatInFlight.get()) return true;
-        if (bouncing) return mc.player.horizontalCollision;
 
         Vec3d velocity = mc.player.getVelocity();
         double hSpeed = Math.hypot(velocity.x, velocity.z);
@@ -328,14 +321,13 @@ public class AutoEatSync extends Module {
     }
 
     private String mustStopReason() {
-        boolean bouncing = bouncing();
-        if (mc.player.isGliding() || bouncing) {
+        if (mc.player.isGliding()) {
             if (!eatInFlight.get()) return "disabled";
 
             Vec3d velocity = mc.player.getVelocity();
             double hSpeed = Math.hypot(velocity.x, velocity.z);
-            if (!bouncing && hSpeed < flightReleaseSpeed.get()) return "rocket-window";
-            if (mc.player.horizontalCollision || (!bouncing && mc.player.verticalCollision)) return "collision";
+            if (hSpeed < flightReleaseSpeed.get()) return "rocket-window";
+            if (mc.player.horizontalCollision || mc.player.verticalCollision) return "collision";
         }
 
         KillAuraPlus killAura = Modules.get().get(KillAuraPlus.class);
@@ -346,7 +338,6 @@ public class AutoEatSync extends Module {
 
     private String currentContext() {
         if (regearRunning()) return "regear-survival";
-        if (bouncing()) return "bounce";
         if (mc.player.isGliding()) return "flight";
 
         KillAuraPlus killAura = Modules.get().get(KillAuraPlus.class);
@@ -364,13 +355,12 @@ public class AutoEatSync extends Module {
     private boolean safeToStart() {
         if (emergency()) return true;
 
-        boolean bouncing = bouncing();
-        if (mc.player.isGliding() || bouncing) {
+        if (mc.player.isGliding()) {
             if (!eatInFlight.get()) return false;
 
             Vec3d velocity = mc.player.getVelocity();
             double hSpeed = Math.hypot(velocity.x, velocity.z);
-            if (mc.player.horizontalCollision || (!bouncing && (hSpeed < flightMinSpeed.get() || mc.player.verticalCollision))) return false;
+            if (mc.player.horizontalCollision || hSpeed < flightMinSpeed.get() || mc.player.verticalCollision) return false;
         }
 
         KillAuraPlus killAura = Modules.get().get(KillAuraPlus.class);
@@ -472,9 +462,6 @@ public class AutoEatSync extends Module {
 
     private void beginEating(int slot) {
         if (waitingForQuiet(slot)) return;
-        ElytraBounce bounce = Modules.get().get(ElytraBounce.class);
-        if (bounce != null && !bounce.prepareForEating()) return;
-
         if (prevSlot == -1) prevSlot = mc.player.getInventory().getSelectedSlot();
         if (!changeSlot(slot)) return;
 

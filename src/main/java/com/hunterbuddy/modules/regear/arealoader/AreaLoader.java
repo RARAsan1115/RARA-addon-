@@ -68,7 +68,7 @@ public class AreaLoader extends Module {
     public AreaLoader() {
         super(
             HunterBuddyAddon.SPAWNER_FARM,
-            "spawner-farm-loader",
+            "arealoader-RARA",
             "Loads chunks in a rectangle toward a point or by spiralling endlessly from the player."
                 + " Useful with stash finders or map-saving mods."
         );

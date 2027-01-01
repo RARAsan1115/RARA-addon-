@@ -1,6 +1,6 @@
 package com.griefkit.modules;
 
-import com.griefkit.GriefKit;
+import meteordevelopment.meteorclient.systems.modules.Categories;
 import com.griefkit.helpers.ContainerAutoOpener;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
@@ -69,7 +69,7 @@ public class ShulkerDumper extends Module {
     private final ContainerAutoOpener opener = new ContainerAutoOpener();
 
     public ShulkerDumper() {
-        super(GriefKit.RARASAN1115, "shulker-dumper", "Automatically opens and dumps nearby shulker boxes, chests, barrels, or ender chests.");
+        super(Categories.Combat, "shulker-dumper", "Automatically opens and dumps nearby shulker boxes, chests, barrels, or ender chests.");
     }
 
     @Override

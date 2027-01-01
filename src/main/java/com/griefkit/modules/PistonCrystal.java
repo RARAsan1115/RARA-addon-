@@ -1,6 +1,6 @@
 package com.griefkit.modules;
 
-import com.griefkit.GriefKit;
+import meteordevelopment.meteorclient.systems.modules.Categories;
 import com.griefkit.utils.combat.CombatUtil;
 import com.griefkit.utils.entity.InventoryUtil;
 import com.griefkit.utils.math.Timer;
@@ -235,7 +235,7 @@ public class PistonCrystal extends Module {
     private final Timer crystalBreakTimer = new Timer();
 
     public PistonCrystal() {
-        super(GriefKit.RARASAN1115, "PistonCrystal", "活塞水晶");
+        super(Categories.Combat, "PistonCrystal", "活塞水晶");
         INSTANCE = this;
     }
 

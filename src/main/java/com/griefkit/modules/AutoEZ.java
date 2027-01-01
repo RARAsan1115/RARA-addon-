@@ -1,6 +1,6 @@
 package com.griefkit.modules;
 
-import com.griefkit.GriefKit;
+import meteordevelopment.meteorclient.systems.modules.Categories;
 import meteordevelopment.meteorclient.events.entity.EntityRemovedEvent;
 import meteordevelopment.meteorclient.events.entity.player.AttackEntityEvent;
 import meteordevelopment.meteorclient.events.game.GameLeftEvent;
@@ -140,7 +140,7 @@ public class AutoEZ extends Module {
     private record Pending(String name, long at, int pops) {}
 
     public AutoEZ() {
-        super(GriefKit.RARASAN1115, "AutoEZ", "Sends a message when you get a kill (Coyduck port).");
+        super(Categories.Combat, "AutoEZ", "Sends a message when you get a kill (Coyduck port).");
     }
 
     @Override

@@ -2,6 +2,7 @@ package com.griefkit.modules;
 
 import com.griefkit.GriefKit;
 import com.griefkit.placement.PlacementStep;
+import meteordevelopment.meteorclient.systems.modules.Categories;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -57,7 +58,7 @@ public class Wither extends Module {
     public static void resetSuccessfulPlacements() { successfulPlacements = 0; }
 
     public Wither() {
-        super(GriefKit.CATEGORY, "Wither", "Builds a wither (cursor placement + preview)");
+        super(Categories.World, "Wither", "Builds a wither (cursor placement + preview)");
 
         // General settings
         this.sgGeneral = this.settings.getDefaultGroup();

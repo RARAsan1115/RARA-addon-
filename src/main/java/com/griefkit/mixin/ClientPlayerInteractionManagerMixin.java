@@ -1,6 +1,5 @@
 package com.griefkit.mixin;
 
-import com.griefkit.modules.DoubleMine;
 import com.griefkit.modules.KekMine;
 import meteordevelopment.meteorclient.systems.modules.Modules;
 import net.minecraft.client.MinecraftClient;
@@ -17,11 +16,6 @@ public class ClientPlayerInteractionManagerMixin {
 
     @Inject(method = "attackBlock", at = @At("HEAD"), cancellable = true)
     private void onAttackBlock(BlockPos pos, Direction direction, CallbackInfoReturnable<Boolean> cir) {
-        if (DoubleMine.INSTANCE != null && DoubleMine.INSTANCE.isActive()) {
-            DoubleMine.INSTANCE.addTarget(pos);
-            cir.setReturnValue(true);
-            return;
-        }
         KekMine kekMine = Modules.get().get(KekMine.class);
         if (kekMine != null && kekMine.isActive() && !MinecraftClient.getInstance().player.isCreative() && kekMine.passesListFilter(pos)) {
             // Insta-mineable blocks are broken vanilla-style inside instantKekBlock (no fast-break packets);
@@ -36,10 +30,6 @@ public class ClientPlayerInteractionManagerMixin {
 
     @Inject(method = "updateBlockBreakingProgress", at = @At("HEAD"), cancellable = true)
     private void onUpdateBlockBreakingProgress(BlockPos pos, Direction direction, CallbackInfoReturnable<Boolean> cir) {
-        if (DoubleMine.INSTANCE != null && DoubleMine.INSTANCE.isActive() && DoubleMine.INSTANCE.isTargeted(pos)) {
-            cir.setReturnValue(true);
-            return;
-        }
         KekMine kekMine = Modules.get().get(KekMine.class);
         if (kekMine != null && kekMine.isActive() && !MinecraftClient.getInstance().player.isCreative() && kekMine.passesListFilter(pos)) {
             // Insta-mineable blocks are broken vanilla-style; only progressive breaks use KekMine. Under
